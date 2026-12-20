@@ -266,13 +266,25 @@ async def _ctl(request, fn):
 async def h_join(request):
     async def fn(j, bot, body):
         code = re.sub(r"\D", "", str(body.get("code", "")))
+        log.info("JOIN REQUEST: token=%s bot=%s code=%s in_team=%s closed=%s",
+                 j.get("token"), j.get("bot_uid"), code, bot.in_team, bot.closed)
         if not (4 <= len(code) <= 12):
-            return {"ok": False, "error": "bad_code"}
+            return {"ok": False, "error": "bad_code", "detail": "كود الفريق يجب أن يكون بين 4 و 12 رقماً"}
+        # إذا كان اتصال الأونلاين مغلقاً نعيد بناء البوت أولاً
+        if not bot.online_w or bot.online_w.transport.is_closing():
+            log.warning("JOIN: online connection closed for bot %s, rebuilding...", j.get("bot_uid"))
+            asyncio.create_task(_keep_or_rebuild(j["token"]))
+            return {"ok": False, "error": "reconnecting", "detail": "البوت يعيد الاتصال، انتظر 5 ثوانٍ وجرب مجدداً"}
         if bot.in_team:
             await bot.leave()
             await asyncio.sleep(1)
         ok = await bot.join(code)
-        return {"ok": ok, "error": None if ok else "join_failed"}
+        log.info("JOIN RESULT: bot=%s code=%s ok=%s", j.get("bot_uid"), code, ok)
+        return {
+            "ok": ok,
+            "error": None if ok else "join_failed",
+            "detail": None if ok else "لم يصل تأكيد الانضمام من سيرفر اللعبة"
+        }
     return await _ctl(request, fn)
 
 
