@@ -27,7 +27,7 @@ PORT = int(os.environ.get("PORT", "8080"))
 MAX_BOTS = int(os.environ.get("RA7_MAX_BOTS", "20"))              # personal bots online at the same time
 PER_IP_DAILY = int(os.environ.get("RA7_PER_IP_DAILY", "3"))        # generations per visitor IP per 24h
 UID_COOLDOWN = float(os.environ.get("RA7_UID_COOLDOWN_HOURS", "24")) * 3600
-BOT_TTL = float(os.environ.get("RA7_BOT_TTL_HOURS", "6")) * 3600   # a personal bot is rebuilt after this long
+BOT_TTL = float(os.environ.get("RA7_BOT_TTL_HOURS", "6")) * 3600   # a personal bot is closed after this long
 LOGIN_GAP = float(os.environ.get("LOGIN_GAP_SECONDS", "3"))
 CONTACT = os.environ.get("RA7_CONTACT", "jmt8f")
 REGIONS = ("BD", "IND", "ID", "ME", "PK", "VN", "TH", "BR", "NA")
@@ -113,28 +113,6 @@ def _public(j):
     }
 
 
-async def _keep_or_rebuild(token):
-    j = jobs.get(token)
-    if not j or j.get("manual_close") or j.get("state") == "closed":
-        return
-    if j.get("rebuilding"):
-        return
-    j["rebuilding"] = True
-    try:
-        old_bot = j.get("bot")
-        if old_bot and not old_bot.closed:
-            try:
-                await old_bot.close()
-            except Exception:
-                pass
-        j["bot"] = None
-        j["state"] = "running"
-        await asyncio.sleep(2)
-        await _build(j)
-    finally:
-        j["rebuilding"] = False
-
-
 async def _build(j):
     owner = j["owner"]
     region = j["region"]
@@ -157,17 +135,7 @@ async def _build(j):
             raise RuntimeError("login")
 
         j["stage"], j["msg"] = "connect", "connect"
-
-        def _on_bot_close(_bot, _t=j["token"]):
-            cur = jobs.get(_t)
-            if not cur:
-                return
-            if cur.get("manual_close"):
-                cur["state"] = "closed"
-            elif cur.get("state") == "ready":
-                asyncio.create_task(_keep_or_rebuild(_t))
-
-        bot = SquadBot(login, on_close=_on_bot_close)
+        bot = SquadBot(login, on_close=lambda b, _t=j["token"]: jobs.get(_t, {}).update(state="closed") if jobs.get(_t) else None)
         await bot.connect()
         bot.persistent = True
         bot.quiet = False
@@ -216,19 +184,16 @@ async def h_create(request):
     for j in live:
         if j["owner"] == uid:
             return _json({"ok": True, "token": j["token"], "resumed": True})     # same player: reuse his bot
-    # If the user previously closed or failed, allow creating a new bot immediately
-    has_old_closed = any(j["owner"] == uid and j["state"] in ("closed", "failed") for j in jobs.values())
     ip = _client_ip(request)
-    if not has_old_closed and len(_prune(ip)) >= PER_IP_DAILY:
+    if len(_prune(ip)) >= PER_IP_DAILY:
         return _json({"ok": False, "error": "limit_ip"})
-    if not has_old_closed and _now() - uid_last.get(uid, 0) < UID_COOLDOWN:
+    if _now() - uid_last.get(uid, 0) < UID_COOLDOWN:
         return _json({"ok": False, "error": "limit_uid"})
-    ip_hits.setdefault(ip, []).append(_now())
+    ip_hits[ip].append(_now())
     uid_last[uid] = _now()
     token = secrets.token_urlsafe(18)
     j = {"token": token, "owner": uid, "region": region, "state": "running", "stage": "generate", "msg": "gen",
-         "created": _now(), "bot": None, "friend": None, "bot_uid": None, "bot_name": None,
-         "manual_close": False, "rebuilding": False}
+         "created": _now(), "bot": None, "friend": None, "bot_uid": None, "bot_name": None}
     jobs[token] = j
     asyncio.create_task(_build(j))
     return _json({"ok": True, "token": token})
@@ -253,7 +218,18 @@ async def _ctl(request, fn):
         return _json({"ok": False, "error": "bad_request"}, 400)
     j = _job(request, body)
     bot = j.get("bot") if j else None
-    if not j or not bot or bot.closed:
+    if not j:
+        log.warning("control %s: unknown token", request.path)
+        return _json({"ok": False, "error": "no_job"}, 404)
+    if not bot:
+        log.warning("control %s: bot not ready (state=%s stage=%s msg=%s)",
+                    request.path, j.get("state"), j.get("stage"), j.get("msg"))
+        return _json({"ok": False, "error": "no_bot"}, 404)
+    if bot.closed:
+        # the game connection dropped on its own: don't keep showing "ready"
+        log.warning("control %s: bot %s is closed (was state=%s)", request.path, j.get("bot_uid"), j.get("state"))
+        if j.get("state") == "ready":
+            j["state"] = "closed"
         return _json({"ok": False, "error": "no_bot"}, 404)
     try:
         res = await fn(j, bot, body)
@@ -266,25 +242,13 @@ async def _ctl(request, fn):
 async def h_join(request):
     async def fn(j, bot, body):
         code = re.sub(r"\D", "", str(body.get("code", "")))
-        log.info("JOIN REQUEST: token=%s bot=%s code=%s in_team=%s closed=%s",
-                 j.get("token"), j.get("bot_uid"), code, bot.in_team, bot.closed)
         if not (4 <= len(code) <= 12):
-            return {"ok": False, "error": "bad_code", "detail": "كود الفريق يجب أن يكون بين 4 و 12 رقماً"}
-        # إذا كان اتصال الأونلاين مغلقاً نعيد بناء البوت أولاً
-        if not bot.online_w or bot.online_w.transport.is_closing():
-            log.warning("JOIN: online connection closed for bot %s, rebuilding...", j.get("bot_uid"))
-            asyncio.create_task(_keep_or_rebuild(j["token"]))
-            return {"ok": False, "error": "reconnecting", "detail": "البوت يعيد الاتصال، انتظر 5 ثوانٍ وجرب مجدداً"}
+            return {"ok": False, "error": "bad_code"}
         if bot.in_team:
             await bot.leave()
             await asyncio.sleep(1)
         ok = await bot.join(code)
-        log.info("JOIN RESULT: bot=%s code=%s ok=%s", j.get("bot_uid"), code, ok)
-        return {
-            "ok": ok,
-            "error": None if ok else "join_failed",
-            "detail": None if ok else "لم يصل تأكيد الانضمام من سيرفر اللعبة"
-        }
+        return {"ok": ok, "error": None if ok else "join_failed"}
     return await _ctl(request, fn)
 
 
@@ -310,10 +274,8 @@ async def h_action(request):
         elif act == "leave":
             await bot.leave()
         elif act == "remove":
-            j["manual_close"] = True
-            j["state"] = "closed"
-            uid_last.pop(j.get("owner"), None)
             await bot.close()
+            j["state"] = "closed"
         else:
             return {"ok": False, "error": "bad_action"}
         return {"ok": True}
@@ -332,9 +294,12 @@ async def _janitor():
             b = j.get("bot")
             if j["state"] in ("failed", "closed") and now - j["created"] > 900:
                 jobs.pop(t, None)
-            elif b and not b.closed and not j.get("manual_close") and now - j["created"] > BOT_TTL:
-                j["created"] = now
-                asyncio.create_task(_keep_or_rebuild(t))
+            elif b and not b.closed and now - j["created"] > BOT_TTL:
+                try:
+                    await b.close()
+                except Exception:
+                    pass
+                j["state"] = "closed"
 
 
 def build_app():
@@ -370,7 +335,6 @@ async def stop():
     for j in list(jobs.values()):
         b = j.get("bot")
         if b and not b.closed:
-            j["manual_close"] = True
             try:
                 await b.close()
             except Exception:
