@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>RA7 MUSIC — Your own music bot inside the game</title>
+<meta name="description" content="Generate your own RA7 music bot in seconds. It sends you a friend request, joins your squad and plays any song.">
+<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@700;900&family=Inter:wght@400;600;800&family=Cairo:wght@400;700;900&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#050912;--card:rgba(13,22,46,.72);--line:rgba(88,166,255,.22);--blue:#2d7cf0;--b2:#58a6ff;--cy:#22d3ee;--g:#34d399;--r:#ff6b81;--am:#fbbf24;--t:#eaf1ff;--d:#8fb0e8}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+html,body{min-height:100%;background:var(--bg);color:var(--t);font-family:Inter,Cairo,sans-serif;overflow-x:hidden}
+body:before{content:"";position:fixed;inset:-20%;z-index:-2;background:radial-gradient(40% 40% at 15% 20%,rgba(45,124,240,.35),transparent 70%),radial-gradient(35% 35% at 85% 10%,rgba(34,211,238,.2),transparent 70%),radial-gradient(45% 45% at 60% 95%,rgba(88,80,236,.25),transparent 70%);animation:drift 18s ease-in-out infinite alternate}
+@keyframes drift{to{transform:translate3d(-3%,2%,0) scale(1.06)}}
+body:after{content:"";position:fixed;inset:0;z-index:-1;background-image:linear-gradient(rgba(88,166,255,.05) 1px,transparent 1px),linear-gradient(90deg,rgba(88,166,255,.05) 1px,transparent 1px);background-size:44px 44px;mask-image:radial-gradient(ellipse at 50% 30%,#000 30%,transparent 75%)}
+button,input,select{font:inherit;color:inherit}
+.top{display:flex;justify-content:space-between;align-items:center;padding:14px 18px;max-width:1040px;margin:auto}
+.logo{display:flex;align-items:center;gap:10px;font:900 17px Orbitron,sans-serif;letter-spacing:2px}
+.logo i{display:grid;place-items:center;width:36px;height:36px;border-radius:11px;background:linear-gradient(135deg,var(--blue),var(--cy));font-style:normal;font-size:12px;box-shadow:0 0 22px rgba(45,124,240,.6)}
+.lang{padding:7px 14px;border:1.5px solid var(--cy);background:rgba(5,9,18,.7);color:var(--cy);font:800 11px Orbitron,Cairo,sans-serif;border-radius:9px;cursor:pointer}
+.hero{text-align:center;padding:26px 18px 6px;max-width:760px;margin:auto}
+.hero h1{font:900 clamp(34px,8vw,62px)/1.05 Orbitron,sans-serif;letter-spacing:3px;background:linear-gradient(120deg,#fff 10%,var(--b2) 45%,var(--cy));-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 0 24px rgba(45,124,240,.45))}
+.hero p{margin-top:14px;color:var(--d);font-size:15px;line-height:1.7}
+.eq{display:flex;gap:5px;justify-content:center;align-items:flex-end;height:34px;margin:18px 0 0}
+.eq b{width:6px;border-radius:3px;background:linear-gradient(var(--cy),var(--blue));animation:eq 1.1s ease-in-out infinite}
+.eq b:nth-child(2n){animation-duration:.8s}.eq b:nth-child(3n){animation-duration:1.4s}.eq b:nth-child(5n){animation-delay:-.4s}
+@keyframes eq{0%,100%{height:6px}50%{height:34px}}
+.wrap{max-width:640px;margin:22px auto 40px;padding:0 16px}
+.card{background:var(--card);backdrop-filter:blur(18px);border:1px solid var(--line);border-radius:22px;padding:20px;margin-bottom:16px;box-shadow:0 20px 60px rgba(0,0,0,.35)}
+.card h2{font-size:15px;margin-bottom:14px;display:flex;align-items:center;gap:9px}
+.card h2 span{display:grid;place-items:center;width:24px;height:24px;border-radius:8px;background:rgba(45,124,240,.25);color:var(--b2);font:800 12px Orbitron,sans-serif}
+label{display:block;font-size:11px;color:var(--d);margin:0 0 6px}
+input,select{width:100%;padding:13px 14px;background:rgba(6,12,26,.85);border:1px solid var(--line);border-radius:13px;font-size:15px;outline:none;transition:.2s}
+input:focus,select:focus{border-color:var(--b2);box-shadow:0 0 0 3px rgba(45,124,240,.2)}
+.row{display:grid;grid-template-columns:1fr 130px;gap:10px}
+.btn{width:100%;margin-top:14px;padding:14px;border:0;border-radius:14px;background:linear-gradient(135deg,#2d7cf0,#1b57c4 60%,#22b8e6);font-weight:800;font-size:15px;cursor:pointer;box-shadow:0 10px 30px rgba(45,124,240,.45);transition:.2s}
+.btn:hover{transform:translateY(-1px)}.btn:disabled{opacity:.5;cursor:wait;transform:none}
+.btn.g{background:rgba(255,255,255,.06);box-shadow:none;border:1px solid var(--line);margin-top:0;padding:11px;font-size:13px}
+.btn.d{background:rgba(255,107,129,.12);border:1px solid rgba(255,107,129,.4);color:var(--r);box-shadow:none;margin-top:0;padding:11px;font-size:13px}
+.note{font-size:12px;color:var(--d);margin-top:10px;line-height:1.6}
+.err{color:var(--r);font-size:13px;margin-top:10px;min-height:18px}
+.steps{display:flex;flex-direction:column;gap:10px;margin:6px 0 4px}
+.st{display:flex;align-items:center;gap:12px;padding:11px 13px;border:1px solid var(--line);border-radius:14px;color:var(--d);font-size:14px;transition:.3s}
+.st i{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;border:1.5px solid var(--line);font-style:normal;font-size:12px;flex:none}
+.st.on{color:#fff;border-color:var(--b2);background:rgba(45,124,240,.14)}.st.on i{border-color:var(--cy);border-top-color:transparent;animation:sp 1s linear infinite}
+.st.ok{color:var(--g);border-color:rgba(52,211,153,.4)}.st.ok i{border-color:var(--g);background:rgba(52,211,153,.15)}
+@keyframes sp{to{transform:rotate(360deg)}}
+.bot{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:14px;border-radius:16px;background:linear-gradient(135deg,rgba(45,124,240,.2),rgba(34,211,238,.08));border:1px solid var(--line);margin-bottom:14px}
+.bot b{font:800 15px Orbitron,Inter,sans-serif}.bot small{display:block;color:var(--d);font-size:12px;margin-top:3px}
+.bot code{font:700 15px ui-monospace,Menlo,monospace;color:var(--cy)}
+.pill{padding:5px 11px;border-radius:99px;font-size:11px;font-weight:800;white-space:nowrap}
+.p-ok{background:rgba(52,211,153,.15);color:var(--g)}.p-w{background:rgba(251,191,36,.15);color:var(--am)}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+.now{margin-top:12px;padding:11px 13px;border-radius:12px;background:rgba(6,12,26,.7);border:1px solid var(--line);font-size:13px;color:var(--d)}
+.now b{color:var(--cy)}
+.cmds{display:grid;gap:8px;font-size:13px}.cmds div{display:flex;gap:10px;align-items:baseline;padding:8px 0;border-top:1px solid var(--line)}.cmds div:first-child{border:0}
+.cmds code{color:var(--cy);font:700 13px ui-monospace,Menlo,monospace;white-space:nowrap}.cmds span{color:var(--d)}
+footer{text-align:center;padding:10px 16px 34px;color:var(--d);font-size:13px}
+footer a{color:var(--cy);font-weight:800;text-decoration:none;border:1px solid var(--line);padding:8px 16px;border-radius:99px;display:inline-block;margin-top:8px}
+.hide{display:none!important}
+#toast{position:fixed;bottom:22px;inset-inline:0;margin:auto;width:max-content;max-width:90vw;padding:11px 18px;background:#12214a;border:1px solid var(--b2);border-radius:13px;font-size:14px;opacity:0;pointer-events:none;transition:.25s}
+#toast.show{opacity:1}
+html[dir=rtl] body{font-family:Cairo,Inter,sans-serif}
+@media(max-width:520px){.row{grid-template-columns:1fr}.grid2{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="top"><div class="logo"><i>RA7</i><span>RA7 MUSIC</span></div><button class="lang" id="lang" type="button" aria-label="Language"></button></div>
+
+<div class="hero">
+  <h1>RA7 MUSIC</h1>
+  <p data-t="hero">Your own music bot inside the game. Generated in seconds, it sends you a friend request, joins your squad and plays any song.</p>
+  <div class="eq"><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b></div>
+</div>
+
+<div class="wrap">
+  <div class="card" id="c-make">
+    <h2><span>1</span><b data-t="make">Create my bot</b></h2>
+    <div class="row">
+      <div><label data-t="uid">Your game UID</label><input id="uid" inputmode="numeric" placeholder="1234567890" maxlength="12"></div>
+      <div><label data-t="region">Region</label><select id="region"><option>BD</option><option>IND</option><option>ID</option><option>ME</option><option>PK</option><option>VN</option><option>TH</option><option>BR</option><option>NA</option></select></div>
+    </div>
+    <button class="btn" id="go" type="button" onclick="make()" data-t="generate">Generate my bot</button>
+    <div class="err" id="err"></div>
+    <div class="note" data-t="regionnote">Pick the same region as your account, otherwise the friend request cannot reach you.</div>
+  </div>
+
+  <div class="card hide" id="c-steps">
+    <h2><span>2</span><b data-t="building">Building your bot</b></h2>
+    <div class="steps" id="steps"></div>
+  </div>
+
+  <div class="card hide" id="c-ready">
+    <h2><span>3</span><b data-t="control">Control panel</b></h2>
+    <div class="bot"><div><b id="bname">RA7</b><small><span data-t="botuid">Bot UID</span>: <code id="buid"></code></small></div><span class="pill" id="fpill"></span></div>
+    <div class="note" id="fnote" style="margin:0 0 14px"></div>
+    <label data-t="squad">Squad code</label>
+    <div class="row" style="grid-template-columns:1fr 120px"><input id="code" inputmode="numeric" placeholder="12345678"><button class="btn g" type="button" onclick="join()" data-t="join">Join</button></div>
+    <label style="margin-top:14px" data-t="song">Song name or YouTube link</label>
+    <div class="row" style="grid-template-columns:1fr 120px"><input id="song" placeholder="..."><button class="btn g" type="button" onclick="play()" data-t="play">Play</button></div>
+    <div class="grid2">
+      <button class="btn g" type="button" onclick="act('stop')" data-t="stop">Stop</button>
+      <button class="btn g" type="button" onclick="act('resume')" data-t="resume">Resume</button>
+      <button class="btn g" type="button" onclick="act('leave')" data-t="leave">Leave squad</button>
+      <button class="btn d" type="button" onclick="removeBot()" data-t="remove">Remove bot</button>
+    </div>
+    <div class="now" id="now"></div>
+  </div>
+
+  <div class="card">
+    <h2><span>?</span><b data-t="cmdtitle">Commands inside the game</b></h2>
+    <div class="cmds">
+      <div><code>!play song</code><span data-t="c1">Play a song in your squad (squad chat)</span></div>
+      <div><code>RA7 play song</code><span data-t="c2">Same thing — start with the word RA7</span></div>
+      <div><code>!stop · !resume</code><span data-t="c3">Stop or continue the music</span></div>
+      <div><code>join 12345678</code><span data-t="c4">In private chat with the bot: bring it to your squad</span></div>
+      <div><code>!help</code><span data-t="c5">Full list of commands</span></div>
+    </div>
+  </div>
+</div>
+
+<footer>
+  <div data-t="foot">Questions or help?</div>
+  <a href="https://t.me/jmt8f" target="_blank" rel="noopener">Telegram · @jmt8f</a>
+  <div style="margin-top:14px;opacity:.6">RA7 MUSIC</div>
+</footer>
+<div id="toast"></div>
+
+<script>
+var D={en:{hero:"Your own music bot inside the game. Generated in seconds, it sends you a friend request, joins your squad and plays any song.",make:"Create my bot",uid:"Your game UID",region:"Region",generate:"Generate my bot",regionnote:"Pick the same region as your account, otherwise the friend request cannot reach you.",building:"Building your bot",control:"Control panel",botuid:"Bot UID",squad:"Squad code",join:"Join",song:"Song name or YouTube link",play:"Play",stop:"Stop",resume:"Resume",leave:"Leave squad",remove:"Remove bot",cmdtitle:"Commands inside the game",c1:"Play a song in your squad (squad chat)",c2:"Same thing — start with the word RA7",c3:"Stop or continue the music",c4:"In private chat with the bot: bring it to your squad",c5:"Full list of commands",foot:"Questions or help?",
+ s_generate:"Generating a fresh account",s_login:"Logging in",s_connect:"Bringing the bot online",s_friend:"Sending you a friend request",s_ready:"Ready",
+ f_sent:"Request sent",f_region:"Other region",f_x:"Add manually",fn_sent:"Open the game → Friends → Requests and accept the bot. Then bring it to your squad below.",fn_region:"The bot is in a different region than your account. Create a new bot with the right region.",fn_x:"The request could not be sent automatically. Add the bot using its UID above, then use the panel.",
+ nowidle:"Not in a squad yet.",nowin:"In your squad",nowplay:"Playing",
+ e_bad_uid:"Enter a valid UID (6–12 digits).",e_busy:"All bots are busy right now. Try again in a few minutes.",e_limit_ip:"Daily limit reached for this device.",e_limit_uid:"A bot was already made for this UID recently.",e_failed:"Something went wrong.",e_bad_code:"Enter a valid squad code.",e_join_failed:"Could not join. Check the squad code.",e_not_in_squad:"Join a squad first.",e_empty:"Type a song first.",
+ fail:"Failed at this step. Try again.",ok_join:"Joined your squad",ok:"Done",gone:"Your bot was closed."},
+ar:{hero:"بوت موسيقى خاص بك داخل اللعبة. يُنشأ في ثوانٍ، يرسل لك طلب صداقة، ينضم لفريقك ويشغّل أي أغنية.",make:"أنشئ بوتي",uid:"الـ UID الخاص بك",region:"المنطقة",generate:"ولّد البوت",regionnote:"اختر نفس منطقة حسابك، وإلا لن يصلك طلب الصداقة.",building:"جارٍ تجهيز البوت",control:"لوحة التحكم",botuid:"UID البوت",squad:"كود الفريق",join:"انضمام",song:"اسم الأغنية أو رابط يوتيوب",play:"تشغيل",stop:"إيقاف",resume:"متابعة",leave:"خروج من الفريق",remove:"حذف البوت",cmdtitle:"الأوامر داخل اللعبة",c1:"تشغيل أغنية في فريقك (شات الفريق)",c2:"نفس الشيء — ابدأ بكلمة RA7",c3:"إيقاف الموسيقى أو متابعتها",c4:"في الخاص مع البوت: ادعُه لفريقك",c5:"قائمة كل الأوامر",foot:"أسئلة أو مساعدة؟",
+ s_generate:"توليد حساب جديد",s_login:"تسجيل الدخول",s_connect:"تشغيل البوت أونلاين",s_friend:"إرسال طلب صداقة لك",s_ready:"جاهز",
+ f_sent:"تم إرسال الطلب",f_region:"منطقة مختلفة",f_x:"أضفه يدوياً",fn_sent:"افتح اللعبة ← الأصدقاء ← الطلبات واقبل البوت. بعدها استدعه لفريقك من الأسفل.",fn_region:"البوت في منطقة مختلفة عن حسابك. أنشئ بوتاً جديداً بالمنطقة الصحيحة.",fn_x:"تعذر إرسال الطلب تلقائياً. أضف البوت باستخدام الـ UID أعلاه ثم استخدم اللوحة.",
+ nowidle:"ليس في فريق بعد.",nowin:"داخل فريقك",nowplay:"يشغّل",
+ e_bad_uid:"أدخل UID صحيحاً (6 إلى 12 رقماً).",e_busy:"كل البوتات مشغولة الآن. جرّب بعد دقائق.",e_limit_ip:"وصلت للحد اليومي على هذا الجهاز.",e_limit_uid:"تم إنشاء بوت لهذا الـ UID مؤخراً.",e_failed:"حدث خطأ.",e_bad_code:"أدخل كود فريق صحيحاً.",e_join_failed:"تعذر الانضمام. تأكد من كود الفريق.",e_not_in_squad:"ادخل فريقاً أولاً.",e_empty:"اكتب اسم أغنية أولاً.",
+ fail:"فشلت هذه الخطوة. حاول مرة أخرى.",ok_join:"انضم لفريقك",ok:"تم",gone:"تم إغلاق بوتك."}};
+var L=(function(){var v=null;try{v=localStorage.getItem("ra7_lang")}catch(e){}return v||((navigator.language||"").slice(0,2)==="ar"?"ar":"en")})();
+var tok=null,tm=null;
+try{tok=localStorage.getItem("ra7_tok")}catch(e){}
+function E(k){return(D[L]&&D[L]["e_"+k])||D.en["e_"+k]||T("e_failed")}
+function T(k){return(D[L]&&D[L][k])||D.en[k]||k}
+function $(i){return document.getElementById(i)}
+function toast(m){var t=$("toast");t.textContent=m;t.className="show";clearTimeout(t._h);t._h=setTimeout(function(){t.className=""},2600)}
+function applyLang(){document.documentElement.lang=L;document.documentElement.dir=L==="ar"?"rtl":"ltr";
+  document.querySelectorAll("[data-t]").forEach(function(e){e.textContent=T(e.getAttribute("data-t"))});
+  $("lang").textContent=L==="ar"?"English":"العربية";if(last)render(last)}
+$("lang").onclick=function(){L=L==="ar"?"en":"ar";try{localStorage.setItem("ra7_lang",L)}catch(e){}applyLang()};
+async function api(u,b){var o=b?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)}:{};var r=await fetch(u,o);return r.json()}
+var last=null;
+async function make(){
+  var uid=$("uid").value.replace(/\D/g,""),btn=$("go");$("err").textContent="";
+  if(uid.length<6){$("err").textContent=T("e_bad_uid");return}
+  btn.disabled=true;
+  try{var d=await api("/api/bot/create",{uid:uid,region:$("region").value});
+    if(!d.ok){$("err").textContent=E(d.error);btn.disabled=false;return}
+    tok=d.token;try{localStorage.setItem("ra7_tok",tok)}catch(e){}
+    $("c-make").classList.add("hide");poll()}catch(e){$("err").textContent=T("e_failed");btn.disabled=false}}
+function render(s){
+  last=s;var run=s.state==="running",ready=s.state==="ready";
+  $("c-steps").classList.toggle("hide",ready);$("c-ready").classList.toggle("hide",!ready);
+  if(!ready){var idx=s.stages.indexOf(s.stage),h="";
+    s.stages.forEach(function(k,i){var c=s.state==="failed"&&i===idx?"st":(i<idx?"st ok":(i===idx?"st on":"st"));
+      h+='<div class="'+c+'"><i>'+(i<idx?"✓":(i+1))+'</i><span>'+T("s_"+k)+'</span></div>'});
+    $("steps").innerHTML=h+(s.state==="failed"?'<div class="err">'+T("fail")+'</div>':"");
+    if(s.state==="failed"){$("c-make").classList.remove("hide");$("go").disabled=false}}
+  if(ready){$("bname").textContent=s.bot_name||"RA7";$("buid").textContent=s.bot_uid||"";
+    var f=s.friend==="sent"?"sent":(s.friend==="region"?"region":"x");
+    $("fpill").textContent=T("f_"+f);$("fpill").className="pill "+(f==="sent"?"p-ok":"p-w");$("fnote").textContent=T("fn_"+f);
+    $("now").innerHTML=s.in_team?(s.playing?T("nowplay")+": <b>"+esc(s.playing)+"</b>":T("nowin")):T("nowidle")}}
+function esc(x){return String(x).replace(/[&<>"']/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]})}
+async function poll(){
+  if(!tok)return;
+  try{var s=await api("/api/bot/status?token="+encodeURIComponent(tok));
+    if(!s.ok||s.state==="closed"){tok=null;try{localStorage.removeItem("ra7_tok")}catch(e){}$("c-ready").classList.add("hide");$("c-steps").classList.add("hide");$("c-make").classList.remove("hide");$("go").disabled=false;if(last)toast(T("gone"));last=null;return}
+    render(s)}catch(e){}
+  clearTimeout(tm);tm=setTimeout(poll,last&&last.state==="ready"?5000:1500)}
+async function ctl(path,body,okmsg){
+  body.token=tok;var d=await api(path,body);
+  if(d.ok){toast(okmsg||T("ok"))}else toast(E(d.error));poll();return d}
+function join(){ctl("/api/bot/join",{code:$("code").value},T("ok_join"))}
+function play(){ctl("/api/bot/play",{query:$("song").value})}
+function act(a){ctl("/api/bot/action",{action:a})}
+function removeBot(){ctl("/api/bot/action",{action:"remove"})}
+applyLang();poll();
+</script>
+</body>
+</html>
