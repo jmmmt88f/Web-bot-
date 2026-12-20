@@ -37,7 +37,7 @@ async def send_friend_request(login: dict, target_uid, timeout: float = 15.0):
         return False, "error"
     headers = {
         "X-Unity-Version": "2018.4.11f1",
-        "ReleaseVersion": str(login.get("release_version") or os.environ.get("FF_RELEASE", "OB53")),
+        "ReleaseVersion": str(login.get("release_version") or os.environ.get("FF_RELEASE", "OB56")),
         "Content-Type": "application/x-www-form-urlencoded",
         "X-GA": "v1 1",
         "Authorization": f"Bearer {login['token']}",

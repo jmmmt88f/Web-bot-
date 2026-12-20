@@ -218,7 +218,7 @@ class SquadBot:
         self._chat_ts = time.time()
         await asyncio.sleep(1)
 
-        # الأونلاين (OB55)
+        # الأونلاين (OB56)
         auth, _ = build_ob55_online_auth(self.uid, self.token, self.ts, self.key, self.iv)
         self.online_r, self.online_w = await asyncio.wait_for(
             asyncio.open_connection(r["online_ip"], int(r["online_port"])), 10)
