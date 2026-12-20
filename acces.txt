@@ -1,0 +1,3 @@
+uid=PUT_UID_HERE
+password=PUT_PASSWORD_HERE
+region=ME

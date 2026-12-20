@@ -1,0 +1,60 @@
+# -*- coding: utf-8 -*-
+"""RA7: send ONE friend request from a bot account to the player who asked for the bot.
+
+Best effort: the request format follows the same HTTP pattern used by RemoveFriend in the
+original project. It is not guaranteed to work on every game version; the site shows the
+bot's UID so the player can always add it manually.
+"""
+import os
+import httpx
+from Crypto.Cipher import AES
+from Crypto.Util.Padding import pad
+from xC4 import Key, Iv
+
+
+def _varint(n: int) -> bytes:
+    n = int(n)
+    out = bytearray()
+    while True:
+        b = n & 0x7F
+        n >>= 7
+        if n:
+            out.append(b | 0x80)
+        else:
+            out.append(b)
+            return bytes(out)
+
+
+def build_body(author_uid, target_uid) -> bytes:
+    raw = b"\x08" + _varint(author_uid) + b"\x10" + _varint(target_uid) + b"\x18\x01"
+    return AES.new(Key, AES.MODE_CBC, Iv).encrypt(pad(raw, AES.block_size))
+
+
+async def send_friend_request(login: dict, target_uid, timeout: float = 15.0):
+    """Returns (ok: bool, code: str). code in: sent | region | auth | http_<n> | error"""
+    base = str(login.get("server_url") or "").rstrip("/")
+    if not base:
+        return False, "error"
+    headers = {
+        "X-Unity-Version": "2018.4.11f1",
+        "ReleaseVersion": str(login.get("release_version") or os.environ.get("FF_RELEASE", "OB53")),
+        "Content-Type": "application/x-www-form-urlencoded",
+        "X-GA": "v1 1",
+        "Authorization": f"Bearer {login['token']}",
+        "User-Agent": "Dalvik/2.1.0 (Linux; U; Android 7.1.2; ASUS_Z01QD Build/QKQ1.190825.002)",
+        "Connection": "Keep-Alive",
+        "Accept-Encoding": "gzip",
+    }
+    body = build_body(login["bot_uid"], target_uid)
+    try:
+        async with httpx.AsyncClient(verify=False, timeout=timeout) as c:
+            r = await c.post(base + "/RequestAddingFriend", headers=headers, content=body)
+    except Exception:
+        return False, "error"
+    if r.status_code == 200:
+        return True, "sent"
+    if "NOT_SAME_REGION" in r.text:
+        return False, "region"
+    if r.status_code in (401, 403):
+        return False, "auth"
+    return False, f"http_{r.status_code}"
