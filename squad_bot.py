@@ -2,7 +2,7 @@
 """
 SquadBot: جلسة بوت داخل اللعبة
 - اتصال الشات والأونلاين (طريقة بوت VOICE_CHAT_REMAKED_OB54 للشات)
-- قراءة أوامر اللاعبين من شات الفريق (! أو /)
+- قراءة أوامر اللاعبين من شات الفريق (! أو / أو @)
 - تشغيل الصوت عبر VoicePlayer
 - أوامر الرقص
 """
@@ -315,8 +315,19 @@ class SquadBot:
             self.voice.stop()
             self.voice.voice_region_id = None
             self.voice.start(self.voice_region_id)
-        await asyncio.sleep(1.5)
-        await self.say(M.t("help"))
+        # امنح خادم الشات وقتاً لإكمال مصادقة الفريق قبل أول رسالة.
+        await asyncio.sleep(2.5)
+        if not self.chat_w or self.chat_w.transport.is_closing():
+            log.warning("team joined but chat is unavailable; welcome message not sent")
+            return
+        sent = await self.say(M.t("help"))
+        if not sent:
+            await asyncio.sleep(1.2)
+            sent = await self.say(M.t("help"))
+        if sent:
+            log.info("team welcome/help packet queued for bot %s", self.uid)
+        else:
+            log.warning("team welcome/help could not be queued for bot %s", self.uid)
 
     async def leave(self):
         try:
@@ -490,7 +501,7 @@ class SquadBot:
         if msg.lower().startswith("ra7 "):
             msg = msg[4:].strip() or "help"
         cmd = msg.lower().split()[0]
-        if cmd[:1] in ("/", "!"):
+        if cmd[:1] in ("/", "!", "@"):
             cmd = cmd[1:]
         if self.command_hook:
             try:
@@ -529,24 +540,30 @@ class SquadBot:
 
     # ───────────── الإرسال ─────────────
     async def say(self, message):
+        """Queue a game-chat message. True means written to the socket, not server-acknowledged."""
         if not self.chat_w or self.chat_w.transport.is_closing():
             log.warning("say(): chat connection is closed, message dropped")
-            return
+            return False
         try:
             owner = self.owner_uid or self.uid
             pkt = await HELLXbuild_chat_message(self.uid, owner, message, int(time.time()),
                                                 self.key, self.iv, name=self.name)
             self.chat_w.write(pkt)
             await self.chat_w.drain()
+            log.debug("chat message queued (%d chars)", len(str(message)))
+            return True
         except Exception as e:
             log.warning("send failed: %s", e)
+            return False
 
     # ───────────── الأوامر ─────────────
     async def handle_command(self, message, sender_uid=None):
         msg = message.strip()
         if msg.lower().startswith("ra7 "):          # الرمز: RA7 play ... = !play ...
             msg = "!" + msg[4:].strip()
-        if msg.startswith("/") and not msg.startswith("//"):
+        # دعم الصيغ الثلاث داخل شات الفريق: !help و /help و @help.
+        # كما تُطبّق على بقية أوامر CATALOG/handle_command.
+        if msg[:1] in ("/", "@") and not msg.startswith("//"):
             msg = "!" + msg[1:]
         if not msg.startswith("!"):
             return

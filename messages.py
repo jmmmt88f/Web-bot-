@@ -1,13 +1,8 @@
 # -*- coding: utf-8 -*-
 """
-رسائل بوت فري فاير داخل اللعبة — هوية RA7 TOP
-الثيم الحالي: نار ذهبي
-كل رسالة لها رقم، وتتعدل من تيليجرام بـ /change
+رسائل البوت داخل اللعبة: كل رسالة لها رقم، وتتعدل من تيليجرام بـ /change
 (تنحفظ في bot_messages.json بجانب ملف الإعدادات، أو في MESSAGES_PATH)
-ألوان فري فاير:
-  [FFAA00] ذهبي   [FF6B00] برتقالي ناري   [FFD54F] أصفر فاتح
-  [00E676] أخضر   [00D4FF] سماوي         [FF3B30] أحمر
-  [FFFFFF] أبيض   [C8D0DC] رمادي فضي     [B] عريض  [C] توسيط
+ألوان اللعبة: [FF0000] أحمر  [00FF7F] أخضر  [FFD700] ذهبي  [00FFFF] سماوي  [FF69B4] وردي  [FFFFFF] أبيض
 """
 import json
 import logging
@@ -21,7 +16,7 @@ PATH = os.environ.get("MESSAGES_PATH") or os.path.join(
 
 # (المفتاح، الوصف، النص الافتراضي، المتغيرات المسموحة). الرقم = ترتيبه في القائمة
 CATALOG = [
-    ("help", "قائمة الأوامر (!help)",
+    ("help", "قائمة الأوامر (!help أو /help أو @help)",
      "[C][B][FFAA00]━━━━◆ [FFFFFF]RA7 TOP [FFAA00]◆━━━━\n"
      "[C][FF6B00]قائمة أوامر بوت الفريق\n"
      "[B][FFAA00]▸ [FFFFFF]الموسيقى والبحث\n"
@@ -37,176 +32,66 @@ CATALOG = [
      "[FFD54F]!em [FF6B00]• [FFFFFF]الكل  [C8D0DC]| [FFD54F]!evo_list [FF6B00]• [FFFFFF]القائمة\n"
      "[FFD54F]!3 / !5 / !6  [FF6B00]• [FFFFFF]إنشاء فريق ودعوتك\n"
      "[FF3B30]!leave  [FF6B00]• [FFFFFF]مغادرة البوت\n"
-     "[C][FFAA00]━━━━━━━━━━━━━━━━━",
-     ()),
+     "[C][FFAA00]━━━━━━━━━━━━━━━━━", ()),
     ("play_usage", "طريقة !play لو كتبه بدون اسم",
-     "[B][FFAA00]◆ [FFFFFF]RA7 TOP [FFAA00]• [FF6B00]طريقة التشغيل\n"
-     "[FFD54F]!play [FFFFFF]اسم الأغنية\n"
-     "[FFD54F]!play [FFFFFF]رابط يوتيوب\n"
-     "[C8D0DC]مثال: [FFD54F]!play شيلة حماس",
-     ()),
+     "[FF0000]اكتب كذا:\n[FFD700]!play اسم الأغنية\n[FFD700]!play رابط يوتيوب", ()),
     ("searching", "جاري البحث عن الأغنية",
-     "[B][FFAA00]◆ [00D4FF]جاري البحث الآن...\n"
-     "[FFFFFF]{query}\n"
-     "[C8D0DC]الانتظار لحظات • RA7 TOP",
-     ("query",)),
-    ("not_found", "ما لقى الأغنية",
-     "[B][FF3B30]✕ [FFFFFF]لم يتم العثور على الأغنية\n[C8D0DC]جرّب البحث باسم آخر أو أوضح",
-     ()),
+     "[00FFFF]🔎 جاري البحث عن أغنية...\n[FFFFFF]{query}", ("query",)),
+    ("not_found", "ما لقى الأغنية", "[FF0000]❌ ما لقيت الأغنية، جرب اسم ثاني", ()),
     ("found_loading", "لقى الأغنية وجاري التحميل",
-     "[B][00E676]✓ [FFFFFF]تم العثور على الأغنية\n"
-     "[FFD54F]{title}\n"
-     "[C8D0DC]جاري التجهيز للتشغيل... انتظر لحظة",
-     ("title",)),
+     "[00FF7F]✅ لقيتها:\n[FFFFFF]{title}\n[FFD700]⏳ جاري التحميل... انتظر شوي", ("title",)),
     ("now_playing", "بدأ التشغيل",
-     "[C][B][FFAA00]━━━◆ [FFFFFF]RA7 TOP [FFAA00]◆━━━\n"
-     "[C][B][00E676]▶ [FFFFFF]يشتغل الآن\n"
-     "[C][FFD54F]{title}\n"
-     "[C][C8D0DC]{channel}\n"
-     "[C][FFAA00]━━━━━━━━━━━━━━━━",
-     ("title", "channel")),
-    ("voice_connecting", "جاري الاتصال بالصوت",
-     "[B][00D4FF]▸ [FFFFFF]جاري الاتصال بقناة الصوت...\n[C8D0DC]يرجى الانتظار لحظات",
-     ()),
-    ("voice_failed", "فشل الاتصال بالصوت",
-     "[B][FF3B30]✕ [FFFFFF]تعذر الاتصال بقناة الصوت\n[C8D0DC]أعد المحاولة باستخدام [FFD54F]!play",
-     ()),
-    ("download_failed", "فشل تحميل الأغنية",
-     "[B][FF3B30]✕ [FFFFFF]فشل تحميل المقطع الصوتي\n[C8D0DC]السبب: [FF6B00]{error}",
-     ("error",)),
-    ("play_failed", "تعذر تشغيل الصوت",
-     "[B][FF3B30]✕ [FFFFFF]تعذر تشغيل الصوت حالياً\n[C8D0DC]جرّب إعادة الأمر مرة أخرى",
-     ()),
+     "[00FF7F]▶ يشتغل الآن\n[5427F5]{title}\n[A627F5]{channel}", ("title", "channel")),
+    ("voice_connecting", "جاري الاتصال بالصوت", "[27EBF5]⏳ جاري الاتصال بالصوت... انتظر", ()),
+    ("voice_failed", "فشل الاتصال بالصوت", "[F52727]❌ فشل الاتصال بالصوت، جرب !play مرة ثانية", ()),
+    ("download_failed", "فشل تحميل الأغنية", "[F52727]❌ فشل التحميل: {error}", ("error",)),
+    ("play_failed", "تعذر تشغيل الصوت", "[FF0000]❌ تعذر تشغيل الصوت، جرب مرة ثانية", ()),
     ("stopped", "إيقاف مؤقت للأغنية",
-     "[B][FF6B00]⏸ [FFFFFF]تم الإيقاف المؤقت  [C8D0DC]({pos} / {total})\n"
-     "[FFD54F]{title}\n"
-     "[C8D0DC]للمتابعة اكتب [00E676]!resume",
-     ("pos", "total", "title")),
-    ("resumed", "متابعة الأغنية",
-     "[B][00E676]▶ [FFFFFF]تمت متابعة التشغيل\n[FFD54F]{title}",
-     ("title",)),
-    ("nothing_playing", "ما في شي شغال",
-     "[B][FF6B00]▸ [FFFFFF]لا يوجد أي مقطع قيد التشغيل حالياً",
-     ()),
-    ("nothing_to_resume", "ما في شي يكمله",
-     "[B][FF6B00]▸ [FFFFFF]لا يوجد مقطع متوقف لاستكماله",
-     ()),
-    ("no_music", "!status وما في موسيقى",
-     "[B][FFAA00]◆ [FFFFFF]لا توجد موسيقى حالياً\n[C8D0DC]للتشغيل اكتب: [FFD54F]!play [FFFFFF]اسم الأغنية",
-     ()),
-    ("volume", "تغيير مستوى الصوت",
-     "[B][00D4FF]▸ [FFFFFF]تم ضبط مستوى الصوت على [FFAA00]{volume}%\n[C8D0DC]يُطبّق التغيير مع الأغنية القادمة",
-     ("volume",)),
-    ("usage_sound", "طريقة !sound",
-     "[B][FF6B00]▸ [FFFFFF]طريقة ضبط الصوت: [FFD54F]!sound [1-200]\n[C8D0DC]مثال: [FFD54F]!sound 120",
-     ()),
-    ("search_none", "البحث ما رجع نتائج",
-     "[B][FF3B30]✕ [FFFFFF]لا توجد نتائج مطابقة لبحثك\n[C8D0DC]جرّب كلمات بحث مختلفة",
-     ()),
+     "[FF0000]Stopped at {pos} / {total}\n[FFD700]{title}\n[00FFFF]!resume للمتابعة", ("pos", "total", "title")),
+    ("resumed", "متابعة الأغنية", "[00FFFF]▶ {title}", ("title",)),
+    ("nothing_playing", "ما في شي شغال", "[FF0000]ما في شي شغال.", ()),
+    ("nothing_to_resume", "ما في شي يكمله", "[FF0000]ما في شي أكمله.", ()),
+    ("no_music", "!status وما في موسيقى", "[FFD700]ما في موسيقى. جرب !play [اسم أغنية]", ()),
+    ("volume", "تغيير مستوى الصوت", "[00FFFF]Volume {volume}%\n[FFD700]يتغير مع الأغنية الجاية.", ("volume",)),
+    ("usage_sound", "طريقة !sound", "[FF0000]Usage: !sound [1-200]", ()),
+    ("search_none", "البحث ما رجع نتائج", "[FF0000]ما لقيت نتائج.", ()),
     ("search_page", "نتيجة بحث",
-     "[B][FFAA00]━━◆ [FFFFFF]RA7 TOP [FFAA00]• [FFD54F]نتيجة {i} من {n} [FFAA00]◆━━\n"
-     "[B][FFFFFF]{title}\n"
-     "[00D4FF]{channel}  [C8D0DC]•  [FF6B00]{duration}\n"
-     "[FFD54F]!select {i} [C8D0DC]للتشغيل  |  [FFD54F]!next  [C8D0DC]|  [FFD54F]!previous",
+     "[FF69B4]🔎 {i}/{n}\n[FFFFFF]{title}\n[00FFFF]{channel} • {duration}\n[FFD700]!select {i} للتشغيل , !next , !previous",
      ("i", "n", "title", "channel", "duration")),
-    ("usage_search", "طريقة !search",
-     "[B][FF6B00]▸ [FFFFFF]طريقة البحث: [FFD54F]!search [FFFFFF]اسم الأغنية\n[C8D0DC]مثال: [FFD54F]!search ريمكس حماس",
-     ()),
-    ("usage_select", "طريقة !select",
-     "[B][FF6B00]▸ [FFFFFF]طريقة الاختيار: [FFD54F]!select [FFFFFF]رقم النتيجة\n[C8D0DC]مثال: [FFD54F]!select 1",
-     ()),
-    ("invalid_selection", "رقم نتيجة غلط",
-     "[B][FF3B30]✕ [FFFFFF]رقم النتيجة غير صحيح\n[C8D0DC]اختر رقماً موجوداً في نتائج البحث",
-     ()),
-    ("no_results_yet", "!next أو !previous قبل البحث",
-     "[B][FF6B00]▸ [FFFFFF]لا توجد نتائج بحث حالياً\n[C8D0DC]استخدم [FFD54F]!search [C8D0DC]أولاً لعرض النتائج",
-     ()),
-    ("last_result", "آخر نتيجة",
-     "[B][FFAA00]◆ [FFFFFF]وصلت إلى آخر نتيجة في القائمة",
-     ()),
-    ("first_result", "أول نتيجة",
-     "[B][FFAA00]◆ [FFFFFF]أنت الآن عند أول نتيجة في القائمة",
-     ()),
-    ("usage_dance", "طريقة !dance",
-     "[B][FF6B00]▸ [FFFFFF]طريقة الرقصة: [FFD54F]!dance [FFFFFF]اسم أو رقم [C8D0DC][UID]\n[C8D0DC]لعرض الأسماء اكتب [FFD54F]!evo_list",
-     ()),
-    ("dance_unknown", "رقصة مو معروفة",
-     "[B][FF3B30]✕ [FFFFFF]الرقصة غير موجودة: [FF6B00]{name}\n[C8D0DC]لعرض كل الرقصات اكتب [FFD54F]!evo_list",
-     ("name",)),
-    ("dance_sent", "تم إرسال الرقصة",
-     "[B][00E676]✓ [FFFFFF]تم تنفيذ الرقصة بنجاح [FFAA00]◆ RA7 TOP",
-     ()),
-    ("dance_busy", "الرقص شغال",
-     "[B][FF6B00]▸ [FFFFFF]يوجد عرض رقص قيد التشغيل حالياً\n[C8D0DC]اكتب [FF3B30]!stop [C8D0DC]لإيقافه أولاً",
-     ()),
-    ("dance_none", "ما في لاعبين أو رقصات",
-     "[B][FF3B30]✕ [FFFFFF]لم يتم العثور على لاعبين أو رقصات متاحة",
-     ()),
+    ("usage_search", "طريقة !search", "[FF0000]Usage: !search [كلمات]", ()),
+    ("usage_select", "طريقة !select", "[FF0000]Usage: !select [number]", ()),
+    ("invalid_selection", "رقم نتيجة غلط", "[FF0000]Invalid selection.", ()),
+    ("no_results_yet", "!next أو !previous قبل البحث", "[FF0000]No search results. Use !search first.", ()),
+    ("last_result", "آخر نتيجة", "[00FFFF]آخر نتيجة.", ()),
+    ("first_result", "أول نتيجة", "[FF0000]أول نتيجة.", ()),
+    ("usage_dance", "طريقة !dance", "[FF0000]Usage: !dance [name or id] [uid]", ()),
+    ("dance_unknown", "رقصة مو معروفة", "[FF0000]رقصة مو معروفة: {name}\n[FFD700]اكتب !evo_list", ("name",)),
+    ("dance_sent", "تم إرسال الرقصة", "[00FFFF]💃 تم إرسال الرقصة.", ()),
+    ("dance_busy", "الرقص شغال", "[FF0000]الرقص شغال، اكتب !stop أول.", ()),
+    ("dance_none", "ما في لاعبين أو رقصات", "[FF0000]ما لقيت لاعبين أو رقصات.", ()),
     ("dance_started", "بدأ رقص كل الرقصات",
-     "[C][B][FFAA00]━━◆ [FFFFFF]RA7 TOP [FFAA00]◆━━\n"
-     "[C][B][00E676]▶ [FFFFFF]انطلاق عرض الرقصات\n"
-     "[C][FFD54F]{players} [FFFFFF]لاعب  [FF6B00]•  [FFD54F]{count} [FFFFFF]رقصة\n"
-     "[C][C8D0DC]لإيقاف العرض اكتب [FF3B30]!stop",
-     ("players", "count")),
-    ("dance_done", "خلصت كل الرقصات",
-     "[B][00E676]✓ [FFFFFF]اكتملت جميع الرقصات بنجاح [FFAA00]◆",
-     ()),
-    ("dance_stopped", "إيقاف الرقص",
-     "[B][FF6B00]⏹ [FFFFFF]تم إيقاف عرض الرقصات",
-     ()),
-    ("team_creating", "جاري إنشاء فريق",
-     "[B][FFAA00]◆ [FFFFFF]RA7 TOP [FFAA00]• [00D4FF]جاري إنشاء الفريق\n[FFFFFF]الحجم: [FFD54F]{size} [FFFFFF]لاعبين • ستصلك الدعوة حالاً",
-     ("size",)),
-    ("no_id", "ما قدر يعرف ايدي اللاعب",
-     "[B][FF3B30]✕ [FFFFFF]تعذر قراءة معرّف اللاعب (UID)\n[C8D0DC]حاول إرسال الأمر مرة أخرى",
-     ()),
-    ("bye", "عند !leave",
-     "[C][B][FFAA00]━━◆ [FFFFFF]RA7 TOP [FFAA00]◆━━\n"
-     "[C][FFFFFF]شكراً لاستخدامك البوت\n"
-     "[C][FF6B00]تمت مغادرة الفريق • نراك قريباً",
-     ()),
-    ("idle_leave", "يطلع بسبب عدم النشاط",
-     "[B][FFAA00]◆ [FFFFFF]RA7 TOP\n[C8D0DC]تمت المغادرة بسبب عدم النشاط • ادعُني في أي وقت",
-     ()),
-    ("error_generic", "خطأ عام",
-     "[B][FF3B30]✕ [FFFFFF]حدث خطأ غير متوقع\n[C8D0DC]يرجى المحاولة مرة أخرى بعد قليل",
-     ()),
+     "[FF69B4]💃 بيرقص {players} لاعب بـ {count} رقصة\n[FFD700]!stop للإيقاف", ("players", "count")),
+    ("dance_done", "خلصت كل الرقصات", "[00FF7F]✅ خلصت كل الرقصات.", ()),
+    ("dance_stopped", "إيقاف الرقص", "[FF4500]⏹ تم إيقاف الرقص.", ()),
+    ("team_creating", "جاري إنشاء فريق", "[00FFFF]🔄 جاري إنشاء فريق {size} لاعبين...", ("size",)),
+    ("no_id", "ما قدر يعرف ايدي اللاعب", "[FF0000]ما قدرت أعرف ايديك", ()),
+    ("bye", "عند !leave", "[FF4500]⏹ Bye! 👋", ()),
+    ("idle_leave", "يطلع بسبب عدم النشاط", "[FFD700]ما في نشاط، بطلع من الفريق 👋", ()),
+    ("error_generic", "خطأ عام", "[FF0000]صار خطأ، جرب مرة ثانية.", ()),
     ("friend_help", "قائمة أوامر البوت الصديق (/help في الخاص)",
-     "[C][B][FFAA00]━━━━◆ [FFFFFF]RA7 TOP [FFAA00]◆━━━━\n"
-     "[C][FF6B00]أوامر البوت الصديق\n"
-     "[FFD54F]/3 /5 /6  [FF6B00]• [FFFFFF]إنشاء فريق ودعوتك\n"
-     "[FFD54F]/dance [C8D0DC]كود uid رقم  [FF6B00]• [FFFFFF]رقصة للاعبين\n"
-     "[FFD54F]/evo [C8D0DC]كود uid رقم  [FF6B00]• [FFFFFF]رقصة إيفو\n"
-     "[00E676]/evos [C8D0DC]كود uid  [FF6B00]• [FFFFFF]كل الرقصات (للأدمن)\n"
-     "[00E676]/stop  [FF6B00]• [FFFFFF]إيقاف عرض /evos\n"
-     "[C][C8D0DC]ادعُني لفريقك واكتب [FFD54F]!help [C8D0DC]للموسيقى\n"
-     "[C][FFAA00]━━━━━━━━━━━━━━━━━",
-     ()),
-    ("friend_working", "البوت الصديق: جاري التنفيذ",
-     "[B][00D4FF]▸ [FFFFFF]جاري التنفيذ: [FFD54F]{text}",
-     ("text",)),
-    ("friend_ok", "البوت الصديق: تم",
-     "[B][00E676]✓ [FFFFFF]{text}",
-     ("text",)),
-    ("friend_fail", "البوت الصديق: فشل",
-     "[B][FF3B30]✕ [FFFFFF]{text}",
-     ("text",)),
+     "[FF69B4]🤖 بوت صديق\n[FFD700]/3 /5 /6  ← ينشئ فريق ويدعوك\n[FFD700]/dance كود uid... رقم  ← رقصة للاعبين\n"
+     "[FFD700]/evo كود uid... رقم  ← رقصة إيفو\n[00FF7F]/evos كود uid  ← كل الرقصات بدون توقف (للأدمن)\n"
+     "[00FF7F]/stop  ← إيقاف /evos\n[FFFFFF]ادعُني لفريقك واكتب !help للموسيقى", ()),
+    ("friend_working", "البوت الصديق: جاري التنفيذ", "[00FFFF]🔄 {text}", ("text",)),
+    ("friend_ok", "البوت الصديق: تم", "[00FF7F]✅ {text}", ("text",)),
+    ("friend_fail", "البوت الصديق: فشل", "[FF0000]❌ {text}", ("text",)),
     ("friend_usage_dance", "البوت الصديق: صيغة /dance و /evo",
-     "[B][FF6B00]▸ [FFFFFF]الصيغة الصحيحة:\n[FFD54F]/{name} [FFFFFF]كود_الفريق uid1 uid2 رقم_الرقصة",
-     ("name",)),
-    ("friend_usage_evos", "البوت الصديق: صيغة /evos",
-     "[B][FF6B00]▸ [FFFFFF]الصيغة الصحيحة:\n[FFD54F]/evos [FFFFFF]كود_الفريق uid",
-     ()),
-    ("friend_no_admin", "البوت الصديق: أمر للأدمن فقط",
-     "[B][FF3B30]✕ [FFFFFF]هذا الأمر مخصص للأدمن فقط",
-     ()),
+     "[FF0000]الصيغة: /{name} كود_الفريق uid1 uid2 رقم_الرقصة", ("name",)),
+    ("friend_usage_evos", "البوت الصديق: صيغة /evos", "[FF0000]الصيغة: /evos كود_الفريق uid", ()),
+    ("friend_no_admin", "البوت الصديق: أمر للأدمن فقط", "[FF0000]هذا الأمر للأدمن فقط", ()),
     ("private_help", "رد البوت على الخاص",
-     "[C][B][FFAA00]━━━━◆ [FFFFFF]RA7 TOP [FFAA00]◆━━━━\n"
-     "[C][B][FFFFFF]أهلاً بك في بوت الموسيقى والرقصات\n"
-     "[C][FFD54F]ادعُني لفريقك ثم اكتب !help في شات الفريق\n"
-     "[C][00E676]/3 /5 /6 [C8D0DC]• [FFFFFF]لإنشاء فريق ودعوتك فوراً\n"
-     "[C][FFAA00]━━━━━━━━━━━━━━━━━",
-     ()),
+     "[B][C][FF69B4]أهلاً! أنا بوت موسيقى 🎵\n[B][C][FFD700]ادعُني لفريقك، وبعد ما أدخل اكتب !help في شات الفريق\n"
+     "[B][C][00FF7F]/5 /3 /6 ← أنشئ لك فريق وأدعوك", ()),
 ]
 
 _INDEX = {c[0]: i for i, c in enumerate(CATALOG)}
