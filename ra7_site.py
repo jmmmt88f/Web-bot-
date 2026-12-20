@@ -24,9 +24,9 @@ log = logging.getLogger("ra7.site")
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 PORT = int(os.environ.get("PORT", "8080"))
-MAX_BOTS = int(os.environ.get("RA7_MAX_BOTS", "20"))              # personal bots online at the same time
-PER_IP_DAILY = int(os.environ.get("RA7_PER_IP_DAILY", "3"))        # generations per visitor IP per 24h
-UID_COOLDOWN = float(os.environ.get("RA7_UID_COOLDOWN_HOURS", "24")) * 3600
+# بدون حد افتراضي: إذا لم يتم ضبط RA7_MAX_BOTS أو تم ضبطه على 0 أو قيمة سالبة يكون بلا حد
+_raw_max_bots = os.environ.get("RA7_MAX_BOTS", "").strip()
+MAX_BOTS = int(_raw_max_bots) if _raw_max_bots else 0
 BOT_TTL = float(os.environ.get("RA7_BOT_TTL_HOURS", "6")) * 3600   # a personal bot is closed after this long
 LOGIN_GAP = float(os.environ.get("LOGIN_GAP_SECONDS", "3"))
 CONTACT = os.environ.get("RA7_CONTACT", "jmt8f")
@@ -34,8 +34,6 @@ REGIONS = ("BD", "IND", "ID", "ME", "PK", "VN", "TH", "BR", "NA")
 
 STAGES = ["generate", "login", "connect", "friend", "ready"]
 jobs = {}                 # token -> dict
-uid_last = {}             # owner uid -> last creation time
-ip_hits = {}              # ip -> [timestamps]
 _gate = None
 _last_login = [0.0]
 _runner = None
@@ -85,17 +83,6 @@ def _make_hook(owner_uid):
         return True
 
     return hook
-
-
-def _client_ip(request):
-    fwd = request.headers.get("X-Forwarded-For", "")
-    return (fwd.split(",")[0].strip() if fwd else request.remote) or "?"
-
-
-def _prune(ip):
-    cut = _now() - 86400
-    ip_hits[ip] = [t for t in ip_hits.get(ip, []) if t > cut]
-    return ip_hits[ip]
 
 
 def _public(j):
@@ -178,22 +165,32 @@ async def h_create(request):
         return _json({"ok": False, "error": "bad_uid"})
     if region not in REGIONS:
         return _json({"ok": False, "error": "bad_region"})
+
     live = [j for j in jobs.values() if j["state"] in ("running", "ready")]
-    if len(live) >= MAX_BOTS:
+    if MAX_BOTS > 0 and len(live) >= MAX_BOTS:
         return _json({"ok": False, "error": "busy"})
-    for j in live:
-        if j["owner"] == uid:
-            return _json({"ok": True, "token": j["token"], "resumed": True})     # same player: reuse his bot
-    ip = _client_ip(request)
-    if len(_prune(ip)) >= PER_IP_DAILY:
-        return _json({"ok": False, "error": "limit_ip"})
-    if _now() - uid_last.get(uid, 0) < UID_COOLDOWN:
-        return _json({"ok": False, "error": "limit_uid"})
-    ip_hits[ip].append(_now())
-    uid_last[uid] = _now()
+
+    # إذا أرسل المستخدم reuse_existing=True صراحةً يمكن إعادة استخدام بوت حالي لنفس الـ UID،
+    # أما افتراضياً فيمكنه إنشاء أي عدد من الحسابات/البوتات كما يريد
+    if body.get("reuse_existing") is True:
+        for j in live:
+            if j["owner"] == uid:
+                return _json({"ok": True, "token": j["token"], "resumed": True})
+
     token = secrets.token_urlsafe(18)
-    j = {"token": token, "owner": uid, "region": region, "state": "running", "stage": "generate", "msg": "gen",
-         "created": _now(), "bot": None, "friend": None, "bot_uid": None, "bot_name": None}
+    j = {
+        "token": token,
+        "owner": uid,
+        "region": region,
+        "state": "running",
+        "stage": "generate",
+        "msg": "gen",
+        "created": _now(),
+        "bot": None,
+        "friend": None,
+        "bot_uid": None,
+        "bot_name": None,
+    }
     jobs[token] = j
     asyncio.create_task(_build(j))
     return _json({"ok": True, "token": token})
