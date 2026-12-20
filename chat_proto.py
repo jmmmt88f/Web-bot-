@@ -5,28 +5,13 @@ from encrypt import HELLXenc_packet
 from proto import HELLXcreate_proto, HELLXgenerate_packet
 
 def HELLXbuild_auth_startup(uid, token, timestamp, key, iv):
-    uid_hex = hex(int(uid))[2:]
-    uid_length = len(uid_hex)
-    r = hex(timestamp)
-    f = str(r)[2:]
-    if len(f) == 1:
-        f = "0" + f
-    encrypted_timestamp = f
-    encrypted_account_token = token.encode().hex()
-    encrypted_packet = HELLXenc_packet(encrypted_account_token, key, iv)
-    length_val = len(encrypted_packet) // 2
-    length_hex = hex(length_val)[2:].zfill(4)
-    if uid_length == 9:
-        headers = '0000000'
-    elif uid_length == 8:
-        headers = '00000000'
-    elif uid_length == 10:
-        headers = '000000'
-    elif uid_length == 7:
-        headers = '000000000'
-    else:
-        headers = '0000000'
-    return f"0115{headers}{uid_hex}{encrypted_timestamp}0000{length_hex}{encrypted_packet}"
+    """مصادقة اتصال الشات بصيغة OB56 (hex)"""
+    import time as _t
+    from Crypto.Cipher import AES
+    from Crypto.Util.Padding import pad
+    enc = AES.new(key, AES.MODE_CBC, iv).encrypt(pad(token.encode(), 16)).hex()
+    return (f"{random.randint(101, 149):02x}15{int(uid):016x}{int(timestamp):08x}"
+            f"{len(enc) // 2:08x}{enc}")
 
 def HELLXbuild_chat_auth(uid: int, region_id, key, iv) -> bytes:
     # fields = {

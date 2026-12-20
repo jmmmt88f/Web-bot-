@@ -1,27 +1,39 @@
 # -*- coding: utf-8 -*-
 """دوال المصادقة والانضمام للفريق (منقولة من البوت الشغال OB55)"""
+import random, time
 from Crypto.Cipher import AES
 from Crypto.Util.Padding import pad
 from xC4 import GeneRaTePk, CrEaTe_ProTo
 
+def _init_cmd():
+    """OB56: أول بايت من حزمة المصادقة عشوائي بين 101 و149 والثاني ثابت 0x15"""
+    return random.randint(101, 149)
+
+
 def build_ob55_online_auth(account_uid, token, kts, key, iv):
-    token_bytes = token.encode("utf-8")
-    cipher = AES.new(key, AES.MODE_CBC, iv)
-    enc_token = cipher.encrypt(pad(token_bytes, 16))
-    opcode = bytes.fromhex("830c")
-    uid_bytes = int(account_uid).to_bytes(8, byteorder="big")
-    kts_bytes = int(kts).to_bytes(4, byteorder="big")
-    len_bytes = len(enc_token).to_bytes(8, byteorder="big")
-    return opcode + uid_bytes + kts_bytes + len_bytes + enc_token, enc_token
+    """حزمة مصادقة الأونلاين بصيغة OB56 (الاسم قديم للتوافق مع بقية الملفات)"""
+    enc_token = AES.new(key, AES.MODE_CBC, iv).encrypt(pad(token.encode("utf-8"), 16))
+    pkt = (bytes([_init_cmd(), 0x15])
+           + int(account_uid).to_bytes(8, "big")
+           + int(kts).to_bytes(4, "big")
+           + b"\x00\x00\x00\x00"
+           + int(time.time()).to_bytes(4, "big")
+           + len(enc_token).to_bytes(4, "big")
+           + enc_token)
+    return pkt, enc_token
+
 
 def create_auth_token_chat(account_id, jwt_token, timestamp, key, iv):
+    """مصادقة الشات/الهمس بصيغة OB56 (تُرجع hex)"""
     try:
         K = bytes.fromhex(key) if isinstance(key, str) else key
         V = bytes.fromhex(iv) if isinstance(iv, str) else iv
-        ct = AES.new(K, AES.MODE_CBC, V).encrypt(pad(jwt_token.encode('utf-8'), AES.block_size))
-        return (bytes.fromhex('6d19') + int(account_id).to_bytes(8, 'big') + int(timestamp).to_bytes(4, 'big') + len(ct).to_bytes(4, 'big') + ct).hex()
-    except:
+        ct = AES.new(K, AES.MODE_CBC, V).encrypt(pad(jwt_token.encode("utf-8"), AES.block_size))
+        return (bytes([_init_cmd(), 0x15]) + int(account_id).to_bytes(8, "big")
+                + int(timestamp).to_bytes(4, "big") + len(ct).to_bytes(4, "big") + ct).hex()
+    except Exception:
         return None
+
 
 async def JoinSq_original(code, K, V):
     skinz = {1: 4, 2: {4: "\u0001\u0007\t\n\u000b\u0012\u0019 '", 5: str(code), 6: 6, 8: 1,

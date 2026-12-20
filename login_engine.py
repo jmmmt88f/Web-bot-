@@ -223,6 +223,19 @@ async def send_majorlogin(client_http, data, release_version, server_url):
         return None
 
 
+async def send_ping(client_http, release_version):
+    """خطوة Ping لسيرفر الدخول (موجودة في المصدر الجديد، الفشل فيها لا يوقف الدخول)"""
+    try:
+        host = FALLBACK_SERVER.split('//')[1].split('/')[0]
+        body = await aes_encrypt(b'', AES_KEY, AES_IV)
+        hdrs = DEFAULT_HEADERS.copy()
+        hdrs.update({'ReleaseVersion': str(release_version), 'Accept': '*/*',
+                     'Accept-Encoding': 'deflate, gzip', 'Authorization': 'Bearer', 'Host': host})
+        await client_http.post(FALLBACK_SERVER.rstrip('/') + '/Ping', headers=hdrs, content=body)
+    except Exception:
+        pass
+
+
 async def send_getlogin(client_http, data, base_url, token, release_version):
     try:
         url = f"{base_url.rstrip('/')}/GetLoginData"
@@ -271,6 +284,7 @@ async def do_login(uid, password, region_pref="IND"):
         if not major_res or not major_res.account_uid:
             print("[-] MajorLogin rejected"); return None
 
+        await send_ping(client_http, release_version)
         print("[*] Getting Login Data...")
         gl = await send_getlogin(client_http, payload_gld, major_res.url, major_res.token, release_version)
         if not gl:
