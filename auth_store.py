@@ -26,7 +26,7 @@ def _load_secret():
 SECRET = _load_secret()
 SESSION_HOURS = int(os.environ.get('RA7_SESSION_HOURS', '168'))
 COOKIE_SECURE = os.environ.get('RA7_COOKIE_SECURE', 'true').lower() in ('1','true','yes')
-BAN_IP = os.environ.get('RA7_BAN_IP', 'false').lower() in ('1','true','yes')
+BAN_IP = os.environ.get('RA7_BAN_IP', 'true').lower() in ('1','true','yes')
 ADMIN_PASSWORD = os.environ.get('RA7_ADMIN_PASSWORD', 'RA7CSC')
 CREATE_COST = max(0, int(os.environ.get('RA7_CREATE_COST', '1')))
 JOIN_COST = max(0, int(os.environ.get('RA7_JOIN_COST', '1')))
@@ -70,6 +70,9 @@ def init_db():
         CREATE TABLE IF NOT EXISTS login_attempts(ip_hash TEXT PRIMARY KEY,window_start REAL NOT NULL,attempts INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS coupons(code TEXT PRIMARY KEY,points INTEGER NOT NULL,max_uses INTEGER NOT NULL,uses INTEGER NOT NULL DEFAULT 0,expires REAL,created REAL NOT NULL,active INTEGER NOT NULL DEFAULT 1);
         CREATE TABLE IF NOT EXISTS coupon_redemptions(id INTEGER PRIMARY KEY AUTOINCREMENT,code TEXT NOT NULL,user_id INTEGER NOT NULL,created REAL NOT NULL,UNIQUE(code,user_id));
+        CREATE TABLE IF NOT EXISTS access_events(id INTEGER PRIMARY KEY AUTOINCREMENT,ip TEXT NOT NULL,path TEXT NOT NULL,method TEXT NOT NULL,event TEXT NOT NULL,created REAL NOT NULL,user_id INTEGER,details TEXT DEFAULT '');
+        CREATE INDEX IF NOT EXISTS idx_access_events_created ON access_events(created DESC);
+        CREATE INDEX IF NOT EXISTS idx_access_events_ip ON access_events(ip,created DESC);
         CREATE INDEX IF NOT EXISTS idx_transactions_user ON transactions(user_id,created DESC);
         ''')
         cols={r['name'] for r in c.execute('PRAGMA table_info(users)')}
@@ -145,11 +148,8 @@ def register(email,password,otp,raw_device,ip,fingerprint):
         for subject in subjects:
             b=c.execute('SELECT until FROM bans WHERE subject_hash=?',(subject,)).fetchone()
             if b and b['until']>now: return None,'banned_2h'
-        code=c.execute('SELECT * FROM email_codes WHERE email=?',(email,)).fetchone()
-        if not code or code['expires']<now: return None,'otp_expired'
-        if code['attempts']>=5: return None,'otp_locked'
-        if not hmac.compare_digest(code['code_hash'],_hash(otp)):
-            c.execute('UPDATE email_codes SET attempts=attempts+1 WHERE email=?',(email,)); return None,'otp_invalid'
+        # Email OTP is disabled by design: account access is protected by password,
+        # device binding, rate limits and server-side IP risk monitoring.
         existing=c.execute('SELECT id FROM users WHERE device_hash=? OR fingerprint_hash=?',(dh,fh)).fetchone()
         if existing:
             c.execute('DELETE FROM sessions WHERE user_id=?',(existing['id'],))
@@ -281,3 +281,37 @@ def redeem_coupon(user_id, code):
         c.execute('UPDATE users SET points=points+? WHERE id=?',(cp['points'],user_id))
         c.execute('INSERT INTO transactions(user_id,delta,reason,created) VALUES(?,?,?,?)',(user_id,cp['points'],'coupon:'+code,now))
         return True,'ok',int(cp['points'])
+
+
+def log_access(ip, path, method, event='visit', user_id=None, details=''):
+    ip=str(ip or 'unknown')[:64]
+    path=str(path or '/')[:300]
+    method=str(method or 'GET')[:12]
+    event=str(event or 'visit')[:40]
+    details=str(details or '')[:500]
+    with db() as c:
+        c.execute('INSERT INTO access_events(ip,path,method,event,created,user_id,details) VALUES(?,?,?,?,?,?,?)',
+                  (ip,path,method,event,time.time(),user_id,details))
+
+def admin_access_events(limit=500):
+    with db() as c:
+        rows=c.execute('''SELECT id,ip,path,method,event,created,user_id,details
+                          FROM access_events ORDER BY id DESC LIMIT ?''',(max(1,min(int(limit),1000)),)).fetchall()
+    return [dict(x) for x in rows]
+
+def admin_ip_summary():
+    with db() as c:
+        rows=c.execute('''SELECT ip,COUNT(*) AS visits,
+                          SUM(CASE WHEN event IN ('login_failed','register_blocked','rate_limited') THEN 1 ELSE 0 END) AS alerts,
+                          MAX(created) AS last_seen
+                          FROM access_events WHERE created>? GROUP BY ip
+                          ORDER BY alerts DESC,visits DESC LIMIT 200''',(time.time()-30*86400,)).fetchall()
+    return [dict(x) for x in rows]
+
+def admin_ban_ip(ip, hours=2, reason='admin_review'):
+    ip=str(ip or '').strip()
+    if not ip or len(ip)>64 or hours<1 or hours>720: return False
+    with db() as c:
+        c.execute('INSERT OR REPLACE INTO bans(subject_hash,until,reason) VALUES(?,?,?)',
+                  (ip_hash(ip),time.time()+hours*3600,str(reason)[:100]))
+    return True

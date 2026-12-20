@@ -89,11 +89,16 @@ def _make_hook(owner_uid):
 
 
 def _client_ip(request):
-    # Only trust forwarded client IPs when the hosting proxy is configured to sanitize them.
-    if os.environ.get("RA7_TRUST_PROXY", "false").lower() in ("1", "true", "yes"):
-        fwd = request.headers.get("X-Forwarded-For", "")
-        if fwd: return fwd.split(",")[0].strip()
-    return request.remote or "?"
+    # Railway public edge overwrites X-Real-IP on public ingress.
+    # Do not trust arbitrary browser-supplied custom headers.
+    candidate = request.headers.get("X-Real-IP", "").strip()
+    if candidate:
+        import ipaddress
+        try:
+            return str(ipaddress.ip_address(candidate))
+        except ValueError:
+            pass
+    return request.remote or "unknown"
 
 
 def _user(request):
@@ -122,10 +127,7 @@ async def h_admin_page(request):
     return web.FileResponse(os.path.join(BASE, "static", "admin.html"))
 
 async def h_request_code(request):
-    try: body = await request.json()
-    except Exception: return _json({"ok":False,"error":"bad_request"},400)
-    ok, code = await asyncio.to_thread(auth.request_email_code, str(body.get("email","")))
-    return _json({"ok":ok,"error":None if ok else code},200 if ok else 400)
+    return _json({"ok": False, "error": "email_verification_disabled"}, 410)
 
 async def h_register(request):
     try: body = await request.json()
@@ -142,10 +144,13 @@ async def h_register(request):
     fresh = raw is None
     raw = raw or secrets.token_urlsafe(32)
     user, error = await asyncio.to_thread(auth.register,str(body.get("email","")),str(body.get("password","")),str(body.get("code","")),raw,_client_ip(request),request.headers.get("X-RA7-Fingerprint", ""))
-    if not user: 
+    if not user:
+        auth.log_access(_client_ip(request), request.path, request.method,
+                        'register_blocked', details=error)
         resp = _json({"ok":False,"error":error},403 if "banned" in error or "duplicate" in error else 400)
         if fresh: auth.set_device_cookie(resp,raw)
         return resp
+    auth.log_access(_client_ip(request), request.path, request.method, 'register_success', user["id"])
     token=auth.new_session(user["id"],"user")
     resp=_json({"ok":True,"user":user})
     if fresh: auth.set_device_cookie(resp,raw)
@@ -161,9 +166,12 @@ async def h_login(request):
     fresh=raw is None; raw=raw or secrets.token_urlsafe(32)
     user,error=await asyncio.to_thread(auth.login,str(body.get("email","")),str(body.get("password","")),raw,_client_ip(request),request.headers.get("X-RA7-Fingerprint", ""))
     if not user:
+        auth.log_access(_client_ip(request), request.path, request.method,
+                        'rate_limited' if error == 'rate_limited' else 'login_failed', details=error)
         resp=_json({"ok":False,"error":error},403 if "banned" in error else 401)
         if fresh: auth.set_device_cookie(resp,raw)
         return resp
+    auth.log_access(_client_ip(request), request.path, request.method, 'login_success', user["id"])
     token=auth.new_session(user["id"],"user")
     resp=_json({"ok":True,"user":user})
     if fresh: auth.set_device_cookie(resp,raw)
@@ -205,6 +213,24 @@ async def h_coupon_redeem(request):
     ok,err,awarded=auth.redeem_coupon(user["id"],body.get("code",""))
     if not ok: return _json({"ok":False,"error":err},400)
     return _json({"ok":True,"awarded":awarded,"balance":auth.user_points(user["id"])})
+
+async def h_admin_access(request):
+    if not _admin(request): return _auth_error()
+    return _json({"ok": True, "events": auth.admin_access_events(), "ips": auth.admin_ip_summary()})
+
+async def h_admin_ban_ip(request):
+    if not _admin(request): return _auth_error()
+    try:
+        body=await request.json()
+        ip=str(body.get("ip","")).strip()
+        hours=int(body.get("hours",2))
+        reason=str(body.get("reason","admin_review"))
+    except Exception:
+        return _json({"ok":False,"error":"bad_request"},400)
+    if not auth.admin_ban_ip(ip,hours,reason):
+        return _json({"ok":False,"error":"invalid_ip_or_duration"},400)
+    auth.log_access(_client_ip(request), request.path, request.method, 'admin_ip_ban', details=ip)
+    return _json({"ok":True})
 
 async def h_admin_coupon_create(request):
     if not _admin(request): return _auth_error()
@@ -457,6 +483,10 @@ async def _janitor():
 
 @web.middleware
 async def security_headers(request, handler):
+    try:
+        auth.log_access(_client_ip(request), request.path, request.method, 'visit')
+    except Exception:
+        log.exception("access audit write failed")
     response = await handler(request)
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "DENY")
@@ -480,6 +510,8 @@ def build_app():
     app.router.add_post("/api/auth/logout", h_logout)
     app.router.add_post("/api/admin/login", h_admin_login)
     app.router.add_get("/api/admin/users", h_admin_users)
+    app.router.add_get("/api/admin/access", h_admin_access)
+    app.router.add_post("/api/admin/access/ban", h_admin_ban_ip)
     app.router.add_post("/api/admin/credits/add", h_admin_credit)
     app.router.add_post("/api/admin/coupons", h_admin_coupon_create)
     app.router.add_get("/api/admin/coupons", h_admin_coupons)

@@ -30,3 +30,5 @@ The admin password and SMTP credentials must be supplied as environment variable
 - Playing music is free. Failed bot creation or failed squad joining refunds the relevant charge.
 - Admins can add points directly and create coupons with a point value, total redemption limit, optional expiry, and either a custom or generated code.
 - Each account can redeem a particular coupon once. Coupon redemption and point credit happen in one SQLite transaction.
+
+\n## IP monitoring and email-free registration\n\nEmail OTP is disabled. Registration uses password + signed device cookie + browser fingerprint checks. Railway public ingress client IP is read from `X-Real-IP`; the app records visitor requests and authentication events in SQLite. Only authenticated administrators can read `/api/admin/access` and block an IP through `/api/admin/access/ban`. IP logs contain personal data: restrict database access and periodically delete old records. IP is a risk signal, not proof of identity; VPNs/mobile networks/shared Wi-Fi can change or share addresses.\n
