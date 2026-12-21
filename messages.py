@@ -16,82 +16,82 @@ PATH = os.environ.get("MESSAGES_PATH") or os.path.join(
 
 # (المفتاح، الوصف، النص الافتراضي، المتغيرات المسموحة). الرقم = ترتيبه في القائمة
 CATALOG = [
-    ("help", "قائمة الأوامر (!help أو /help أو @help)",
-     "[C][B][FFAA00]━━━━◆ [FFFFFF]RA7 TOP [FFAA00]◆━━━━\n"
-     "[C][FF6B00]قائمة أوامر بوت الفريق\n"
-     "[B][FFAA00]▸ [FFFFFF]الموسيقى والبحث\n"
-     "[FFD54F]!play [C8D0DC]اسم أو رابط  [FF6B00]• [FFFFFF]بحث وتشغيل\n"
-     "[FFD54F]!search [C8D0DC]كلمات  [FF6B00]• [FFFFFF]عرض النتائج\n"
-     "[FFD54F]!next / !previous  [FF6B00]• [FFFFFF]التنقل بين النتائج\n"
-     "[FFD54F]!select [C8D0DC]رقم  [FF6B00]• [FFFFFF]تشغيل النتيجة\n"
-     "[B][00E676]▸ [FFFFFF]التحكم بالصوت\n"
-     "[FFD54F]!stop [FF6B00]• [FFFFFF]إيقاف مؤقت  [C8D0DC]| [FFD54F]!resume [FF6B00]• [FFFFFF]متابعة\n"
-     "[FFD54F]!status [FF6B00]• [FFFFFF]الحالية  [C8D0DC]| [FFD54F]!sound [C8D0DC]1-200\n"
-     "[B][FF6B00]▸ [FFFFFF]الرقصات والفريق\n"
-     "[FFD54F]!dance [C8D0DC]اسم/رقم  [FF6B00]• [FFFFFF]تشغيل رقصة\n"
-     "[FFD54F]!em [FF6B00]• [FFFFFF]الكل  [C8D0DC]| [FFD54F]!evo_list [FF6B00]• [FFFFFF]القائمة\n"
-     "[FFD54F]!3 / !5 / !6  [FF6B00]• [FFFFFF]إنشاء فريق ودعوتك\n"
-     "[FF3B30]!leave  [FF6B00]• [FFFFFF]مغادرة البوت\n"
-     "[C][FFAA00]━━━━━━━━━━━━━━━━━", ()),
-    ("play_usage", "طريقة !play لو كتبه بدون اسم",
-     "[FF0000]اكتب كذا:\n[FFD700]!play اسم الأغنية\n[FFD700]!play رابط يوتيوب", ()),
+    ("help", "قائمة الأوامر (@help)",
+     "[C][B][00FFFF]━━━━◆ [FFFFFF]RA7 TOP [00FFFF]◆━━━━\n"
+     "[C][FFD700]قائمة أوامر بوت الفريق  |  [00FF7F]@jmt8f\n"
+     "[B][00FFFF]▸ [FFFFFF]الموسيقى والبحث\n"
+     "[FFD700]@play [C8D0DC]اسم أو رابط  [FF6B00]• [FFFFFF]بحث وتشغيل\n"
+     "[FFD700]@search [C8D0DC]كلمات  [FF6B00]• [FFFFFF]عرض النتائج\n"
+     "[FFD700]@next / @previous  [FF6B00]• [FFFFFF]التنقل بين النتائج\n"
+     "[FFD700]@select [C8D0DC]رقم  [FF6B00]• [FFFFFF]تشغيل النتيجة\n"
+     "[B][00FF7F]▸ [FFFFFF]التحكم بالصوت\n"
+     "[FFD700]@stop [FF6B00]• [FFFFFF]إيقاف مؤقت  [C8D0DC]| [FFD700]@resume [FF6B00]• [FFFFFF]متابعة\n"
+     "[FFD700]@status [FF6B00]• [FFFFFF]الحالية  [C8D0DC]| [FFD700]@sound [C8D0DC]1-200\n"
+     "[B][FF69B4]▸ [FFFFFF]الرقصات والفريق\n"
+     "[FFD700]@dance [C8D0DC]اسم/رقم  [FF6B00]• [FFFFFF]تشغيل رقصة\n"
+     "[FFD700]@em [FF6B00]• [FFFFFF]الكل  [C8D0DC]| [FFD700]@evo_list [FF6B00]• [FFFFFF]القائمة\n"
+     "[FFD700]@3 / @5 / @6  [FF6B00]• [FFFFFF]إنشاء فريق ودعوتك\n"
+     "[FF3B30]@leave  [FF6B00]• [FFFFFF]مغادرة البوت\n"
+     "[C][00FFFF]━━━ [FFFFFF]BY @jmt8f [00FFFF]━━━", ()),
+    ("play_usage", "طريقة @play لو كتبه بدون اسم",
+     "[FF3B30]اكتب كذا:\n[FFD700]@play اسم الأغنية\n[FFD700]@play رابط يوتيوب", ()),
     ("searching", "جاري البحث عن الأغنية",
      "[00FFFF]🔎 جاري البحث عن أغنية...\n[FFFFFF]{query}", ("query",)),
-    ("not_found", "ما لقى الأغنية", "[FF0000]❌ ما لقيت الأغنية، جرب اسم ثاني", ()),
+    ("not_found", "ما لقى الأغنية", "[FF3B30]❌ ما لقيت الأغنية، جرب اسم ثاني", ()),
     ("found_loading", "لقى الأغنية وجاري التحميل",
      "[00FF7F]✅ لقيتها:\n[FFFFFF]{title}\n[FFD700]⏳ جاري التحميل... انتظر شوي", ("title",)),
     ("now_playing", "بدأ التشغيل",
-     "[00FF7F]▶ يشتغل الآن\n[5427F5]{title}\n[A627F5]{channel}", ("title", "channel")),
-    ("voice_connecting", "جاري الاتصال بالصوت", "[27EBF5]⏳ جاري الاتصال بالصوت... انتظر", ()),
-    ("voice_failed", "فشل الاتصال بالصوت", "[F52727]❌ فشل الاتصال بالصوت، جرب !play مرة ثانية", ()),
-    ("download_failed", "فشل تحميل الأغنية", "[F52727]❌ فشل التحميل: {error}", ("error",)),
-    ("play_failed", "تعذر تشغيل الصوت", "[FF0000]❌ تعذر تشغيل الصوت، جرب مرة ثانية", ()),
+     "[00FF7F]▶ يشتغل الآن  [00FFFF]| @jmt8f\n[FFD700]{title}\n[FFFFFF]{channel}", ("title", "channel")),
+    ("voice_connecting", "جاري الاتصال بالصوت", "[00FFFF]⏳ جاري الاتصال بالصوت... انتظر", ()),
+    ("voice_failed", "فشل الاتصال بالصوت", "[FF3B30]❌ فشل الاتصال بالصوت، جرب @play مرة ثانية", ()),
+    ("download_failed", "فشل تحميل الأغنية", "[FF3B30]❌ فشل التحميل: {error}", ("error",)),
+    ("play_failed", "تعذر تشغيل الصوت", "[FF3B30]❌ تعذر تشغيل الصوت، جرب مرة ثانية", ()),
     ("stopped", "إيقاف مؤقت للأغنية",
-     "[FF0000]Stopped at {pos} / {total}\n[FFD700]{title}\n[00FFFF]!resume للمتابعة", ("pos", "total", "title")),
+     "[FF3B30]Stopped at {pos} / {total}\n[FFD700]{title}\n[00FFFF]@resume للمتابعة", ("pos", "total", "title")),
     ("resumed", "متابعة الأغنية", "[00FFFF]▶ {title}", ("title",)),
-    ("nothing_playing", "ما في شي شغال", "[FF0000]ما في شي شغال.", ()),
-    ("nothing_to_resume", "ما في شي يكمله", "[FF0000]ما في شي أكمله.", ()),
-    ("no_music", "!status وما في موسيقى", "[FFD700]ما في موسيقى. جرب !play [اسم أغنية]", ()),
+    ("nothing_playing", "ما في شي شغال", "[FF3B30]ما في شي شغال.", ()),
+    ("nothing_to_resume", "ما في شي يكمله", "[FF3B30]ما في شي أكمله.", ()),
+    ("no_music", "@status وما في موسيقى", "[FFD700]ما في موسيقى. جرب @play [اسم أغنية]", ()),
     ("volume", "تغيير مستوى الصوت", "[00FFFF]Volume {volume}%\n[FFD700]يتغير مع الأغنية الجاية.", ("volume",)),
-    ("usage_sound", "طريقة !sound", "[FF0000]Usage: !sound [1-200]", ()),
-    ("search_none", "البحث ما رجع نتائج", "[FF0000]ما لقيت نتائج.", ()),
+    ("usage_sound", "طريقة @sound", "[FF3B30]Usage: @sound [1-200]", ()),
+    ("search_none", "البحث ما رجع نتائج", "[FF3B30]ما لقيت نتائج.", ()),
     ("search_page", "نتيجة بحث",
-     "[FF69B4]🔎 {i}/{n}\n[FFFFFF]{title}\n[00FFFF]{channel} • {duration}\n[FFD700]!select {i} للتشغيل , !next , !previous",
+     "[FF69B4]🔎 {i}/{n}\n[FFFFFF]{title}\n[00FFFF]{channel} • {duration}\n[FFD700]@select {i} للتشغيل , @next , @previous",
      ("i", "n", "title", "channel", "duration")),
-    ("usage_search", "طريقة !search", "[FF0000]Usage: !search [كلمات]", ()),
-    ("usage_select", "طريقة !select", "[FF0000]Usage: !select [number]", ()),
-    ("invalid_selection", "رقم نتيجة غلط", "[FF0000]Invalid selection.", ()),
-    ("no_results_yet", "!next أو !previous قبل البحث", "[FF0000]No search results. Use !search first.", ()),
+    ("usage_search", "طريقة @search", "[FF3B30]Usage: @search [كلمات]", ()),
+    ("usage_select", "طريقة @select", "[FF3B30]Usage: @select [number]", ()),
+    ("invalid_selection", "رقم نتيجة غلط", "[FF3B30]Invalid selection.", ()),
+    ("no_results_yet", "@next أو @previous قبل البحث", "[FF3B30]No search results. Use @search first.", ()),
     ("last_result", "آخر نتيجة", "[00FFFF]آخر نتيجة.", ()),
-    ("first_result", "أول نتيجة", "[FF0000]أول نتيجة.", ()),
-    ("usage_dance", "طريقة !dance", "[FF0000]Usage: !dance [name or id] [uid]", ()),
-    ("dance_unknown", "رقصة مو معروفة", "[FF0000]رقصة مو معروفة: {name}\n[FFD700]اكتب !evo_list", ("name",)),
+    ("first_result", "أول نتيجة", "[FF3B30]أول نتيجة.", ()),
+    ("usage_dance", "طريقة @dance", "[FF3B30]Usage: @dance [name or id] [uid]", ()),
+    ("dance_unknown", "رقصة مو معروفة", "[FF3B30]رقصة مو معروفة: {name}\n[FFD700]اكتب @evo_list", ("name",)),
     ("dance_sent", "تم إرسال الرقصة", "[00FFFF]💃 تم إرسال الرقصة.", ()),
-    ("dance_busy", "الرقص شغال", "[FF0000]الرقص شغال، اكتب !stop أول.", ()),
-    ("dance_none", "ما في لاعبين أو رقصات", "[FF0000]ما لقيت لاعبين أو رقصات.", ()),
+    ("dance_busy", "الرقص شغال", "[FF3B30]الرقص شغال، اكتب @stop أول.", ()),
+    ("dance_none", "ما في لاعبين أو رقصات", "[FF3B30]ما لقيت لاعبين أو رقصات.", ()),
     ("dance_started", "بدأ رقص كل الرقصات",
-     "[FF69B4]💃 بيرقص {players} لاعب بـ {count} رقصة\n[FFD700]!stop للإيقاف", ("players", "count")),
+     "[FF69B4]💃 بيرقص {players} لاعب بـ {count} رقصة\n[FFD700]@stop للإيقاف", ("players", "count")),
     ("dance_done", "خلصت كل الرقصات", "[00FF7F]✅ خلصت كل الرقصات.", ()),
-    ("dance_stopped", "إيقاف الرقص", "[FF4500]⏹ تم إيقاف الرقص.", ()),
+    ("dance_stopped", "إيقاف الرقص", "[FF6B00]⏹ تم إيقاف الرقص.", ()),
     ("team_creating", "جاري إنشاء فريق", "[00FFFF]🔄 جاري إنشاء فريق {size} لاعبين...", ("size",)),
-    ("no_id", "ما قدر يعرف ايدي اللاعب", "[FF0000]ما قدرت أعرف ايديك", ()),
-    ("bye", "عند !leave", "[FF4500]⏹ Bye! 👋", ()),
+    ("no_id", "ما قدر يعرف ايدي اللاعب", "[FF3B30]ما قدرت أعرف ايديك", ()),
+    ("bye", "عند @leave", "[FF6B00]⏹ Bye! 👋 [00FFFF]| @jmt8f", ()),
     ("idle_leave", "يطلع بسبب عدم النشاط", "[FFD700]ما في نشاط، بطلع من الفريق 👋", ()),
-    ("error_generic", "خطأ عام", "[FF0000]صار خطأ، جرب مرة ثانية.", ()),
-    ("friend_help", "قائمة أوامر البوت الصديق (/help في الخاص)",
-     "[FF69B4]🤖 بوت صديق\n[FFD700]/3 /5 /6  ← ينشئ فريق ويدعوك\n[FFD700]/dance كود uid... رقم  ← رقصة للاعبين\n"
-     "[FFD700]/evo كود uid... رقم  ← رقصة إيفو\n[00FF7F]/evos كود uid  ← كل الرقصات بدون توقف (للأدمن)\n"
-     "[00FF7F]/stop  ← إيقاف /evos\n[FFFFFF]ادعُني لفريقك واكتب !help للموسيقى", ()),
+    ("error_generic", "خطأ عام", "[FF3B30]صار خطأ، جرب مرة ثانية.", ()),
+    ("friend_help", "قائمة أوامر البوت الصديق (@help في الخاص)",
+     "[FF69B4]🤖 بوت صديق | @jmt8f\n[FFD700]@3 @5 @6  ← ينشئ فريق ويدعوك\n[FFD700]@dance كود uid... رقم  ← رقصة للاعبين\n"
+     "[FFD700]@evo كود uid... رقم  ← رقصة إيفو\n[00FF7F]@evos كود uid  ← كل الرقصات بدون توقف (للأدمن)\n"
+     "[00FF7F]@stop  ← إيقاف @evos\n[FFFFFF]ادعُني لفريقك واكتب @help للموسيقى", ()),
     ("friend_working", "البوت الصديق: جاري التنفيذ", "[00FFFF]🔄 {text}", ("text",)),
     ("friend_ok", "البوت الصديق: تم", "[00FF7F]✅ {text}", ("text",)),
-    ("friend_fail", "البوت الصديق: فشل", "[FF0000]❌ {text}", ("text",)),
-    ("friend_usage_dance", "البوت الصديق: صيغة /dance و /evo",
-     "[FF0000]الصيغة: /{name} كود_الفريق uid1 uid2 رقم_الرقصة", ("name",)),
-    ("friend_usage_evos", "البوت الصديق: صيغة /evos", "[FF0000]الصيغة: /evos كود_الفريق uid", ()),
-    ("friend_no_admin", "البوت الصديق: أمر للأدمن فقط", "[FF0000]هذا الأمر للأدمن فقط", ()),
+    ("friend_fail", "البوت الصديق: فشل", "[FF3B30]❌ {text}", ("text",)),
+    ("friend_usage_dance", "البوت الصديق: صيغة @dance و @evo",
+     "[FF3B30]الصيغة: @{name} كود_الفريق uid1 uid2 رقم_الرقصة", ("name",)),
+    ("friend_usage_evos", "البوت الصديق: صيغة @evos", "[FF3B30]الصيغة: @evos كود_الفريق uid", ()),
+    ("friend_no_admin", "البوت الصديق: أمر للأدمن فقط", "[FF3B30]هذا الأمر للأدمن فقط", ()),
     ("private_help", "رد البوت على الخاص",
-     "[B][C][FF69B4]أهلاً! أنا بوت موسيقى 🎵\n[B][C][FFD700]ادعُني لفريقك، وبعد ما أدخل اكتب !help في شات الفريق\n"
-     "[B][C][00FF7F]/5 /3 /6 ← أنشئ لك فريق وأدعوك", ()),
+     "[B][C][00FFFF]أهلاً! أنا بوت موسيقى RA7 🎵\n[B][C][FFD700]ادعُني لفريقك، وبعد ما أدخل اكتب @help في شات الفريق\n"
+     "[B][C][00FF7F]@5 @3 @6 ← أنشئ لك فريق وأدعوك\n[B][C][FFFFFF]@jmt8f", ()),
 ]
 
 _INDEX = {c[0]: i for i, c in enumerate(CATALOG)}
