@@ -835,6 +835,12 @@ class AccountGenerator:
 
         eff_region = canonical_region(region)
         release_v, game_version, login_url, gop_url, app_version = fetch_version_config(eff_region, api.session)
+        # Prefer the live version service response. The previous code fetched
+        # game_version but then hard-coded Config.GAME_VERSION for MajorRegister
+        # and both login payloads, which could send stale version data after an update.
+        eff_rel = release_v or Config.RELEASE_VER
+        eff_gv = game_version or Config.GAME_VERSION
+        eff_cvc = Config.GAME_VERSION_CODE
         lang = registration_lang(eff_region)
 
         for _attempt in range(2):
@@ -873,16 +879,12 @@ class AccountGenerator:
 
                 # 3. Payloads & MajorRegister
                 nick = generate_random_name(prefix)
-                mreg_nick = api.major_register(release_v, access_token, open_id, nick, Config.GAME_VERSION, login_url, lang, prefix=prefix)
+                mreg_nick = api.major_register(eff_rel, access_token, open_id, nick, eff_gv, login_url, lang, prefix=prefix)
                 if not mreg_nick:
                     if callback and api.last_error:
                         callback(f"[WARN] {api.last_error}")
                     continue
                 nick = mreg_nick
-
-                eff_rel = release_v or "OB56"
-                eff_gv = Config.GAME_VERSION
-                eff_cvc = Config.GAME_VERSION_CODE
 
                 major_payload, login_payload = build_login_and_data_payloads(
                     access_token, open_id, platform, eff_gv, lang, eff_region, client_ip, device_id=device_id, device_profile=dev_prof, client_version_code=eff_cvc
@@ -1074,7 +1076,15 @@ class AccountGenerator:
                 _save_account_record(record, output_filename)
                 return record
 
-            except Exception:
+            except Exception as exc:
+                if callback:
+                    try:
+                        callback(
+                            f"[WARN] create_one attempt {_attempt + 1}/2: "
+                            f"{type(exc).__name__}: {str(exc)[:180]}"
+                        )
+                    except Exception:
+                        pass
                 time.sleep(0.1)
 
         return None
