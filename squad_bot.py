@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import re
+import yt_cookies
 import struct
 import time
 
@@ -138,6 +139,12 @@ def _ytdl_search(query, n=1):
     mode = os.environ.get("MUSIC_SOURCE", "auto").strip().lower()   # auto | youtube | soundcloud
     base = {"quiet": True, "no_warnings": True, "skip_download": True, "extract_flat": True,
             "noplaylist": True, "socket_timeout": 15}
+    ck = yt_cookies.cookie_file()
+    if ck:
+        base["cookiefile"] = ck
+    if os.environ.get("YT_PROXY"):
+        base["proxy"] = os.environ["YT_PROXY"]
+    _ytdl_search.last_error = ""
 
     def run(expr, extra=None):
         opts = dict(base)
@@ -176,18 +183,24 @@ def _ytdl_search(query, n=1):
     out = []
     if mode in ("auto", "youtube"):
         try:
-            info = run(f"ytsearch{n}:{query}",
-                       {"extractor_args": {"youtube": {"player_client": ["tv", "android_vr", "web_safari"]}}})
+            info = run(f"ytsearch{n}:{query}")
             out = norm(info.get("entries"), "youtube")
+            if not out:
+                _ytdl_search.last_error = "YouTube returned no results"
         except Exception as e:
-            log.warning("youtube search failed: %s", str(e)[:150])
+            _ytdl_search.last_error = str(e).replace("ERROR:", "").strip().splitlines()[-1][:70]
+            log.warning("youtube search failed: %s", str(e)[:200])
     if not out and mode in ("auto", "soundcloud"):
         try:
             info = run(f"scsearch{n}:{query}")
             out = norm(info.get("entries"), "soundcloud")
         except Exception as e:
-            log.warning("soundcloud search failed: %s", str(e)[:150])
+            _ytdl_search.last_error = _ytdl_search.last_error or str(e).replace("ERROR:", "").strip().splitlines()[-1][:70]
+            log.warning("soundcloud search failed: %s", str(e)[:200])
     return out
+
+
+_ytdl_search.last_error = ""
 
 
 def load_all_emote_ids():
@@ -781,7 +794,8 @@ class SquadBot:
         await self.say(M.t("searching", query=query[:40]))
         results = await loop.run_in_executor(None, _ytdl_search, query, 1)
         if not results:
-            await self.say(M.t("not_found"))
+            why = getattr(_ytdl_search, "last_error", "")
+            await self.say(M.t("not_found") + (f"\n[FF9900]{why}" if why else ""))
             return
         await self._play_item(results[0])
 
@@ -807,7 +821,8 @@ class SquadBot:
         self._search_results = await loop.run_in_executor(None, _ytdl_search, query, 10)
         self._search_page = 0
         if not self._search_results:
-            await self.say(M.t("search_none"))
+            why = getattr(_ytdl_search, "last_error", "")
+            await self.say(M.t("search_none") + (f"\n[FF9900]{why}" if why else ""))
             return
         await self._show_search_page()
 

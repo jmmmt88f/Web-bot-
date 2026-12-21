@@ -141,8 +141,12 @@ def _yt_dlp_command():
 # 2) إذا يوتيوب حظر السيرفر (Sign in to confirm you're not a bot) ننتقل تلقائياً لـ SoundCloud بنفس عنوان الأغنية
 # المتغيرات: MUSIC_SOURCE=auto|youtube|soundcloud   YT_PROXY=http://...   (اختياري)
 _YT_CLIENT_SETS = ("tv,android_vr", "web_safari", "mweb")
+_YT_CLIENT_SETS_COOKIES = ("", "web_safari,mweb", "tv")      # مع الكوكيز: عملاء الويب (android/ios يتجاهلون الكوكيز)
 _UNAVAILABLE = ("private video", "video unavailable", "has been removed", "copyright", "members-only", "age-restricted")
 _BOT_CHECK = ("sign in to confirm", "not a bot", "use --cookies", "po token", "http error 403")
+
+
+import yt_cookies
 
 
 def _is_youtube(u):
@@ -179,6 +183,9 @@ def _ytdlp_base(raw_path, ffmpeg_path):
     proxy = os.environ.get("YT_PROXY")
     if proxy:
         cmd += ["--proxy", proxy]
+    ck = yt_cookies.cookie_file()
+    if ck:
+        cmd += ["--cookies", ck]
     for rt in ("deno", "node", "bun"):
         p = shutil.which(rt)
         if not p:
@@ -262,8 +269,10 @@ def _download_audio(target, raw_path, ffmpeg_path, title_hint=""):
     if _is_youtube(target):
         if mode in ("auto", "youtube"):
             blocked = 0
-            for clients in _YT_CLIENT_SETS:
-                ok, err = attempt(["--extractor-args", f"youtube:player_client={clients}", target], f"youtube[{clients}]")
+            sets = _YT_CLIENT_SETS_COOKIES if yt_cookies.cookie_file() else _YT_CLIENT_SETS
+            for clients in sets:
+                extra = ["--extractor-args", f"youtube:player_client={clients}"] if clients else []
+                ok, err = attempt(extra + [target], f"youtube[{clients or 'default'}]")
                 if ok:
                     return "YouTube"
                 low = err.lower()
