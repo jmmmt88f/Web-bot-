@@ -1078,6 +1078,7 @@ async def _post_shutdown(application):
 
 # ═══════════════════════════ تشغيل البوت ═══════════════════════════
 if __name__ == "__main__" and WEB_ONLY:
+    logging.error("TELEGRAM_BOT_TOKEN is missing: Telegram command handlers are DISABLED; starting website-only mode.")
     print("RA7 MUSIC: no TELEGRAM_BOT_TOKEN -> website only")
     try:
         asyncio.run(ra7_site.run_forever())
