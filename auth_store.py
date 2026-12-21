@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """RA7 MUSIC account, device, session, email verification and credits store."""
-import os, re, time, hmac, hashlib, secrets, sqlite3, smtplib
+import os, re, time, ipaddress, hmac, hashlib, secrets, sqlite3, smtplib
 from contextlib import contextmanager
 from email.message import EmailMessage
 from pathlib import Path
@@ -75,6 +75,12 @@ def init_db():
         CREATE INDEX IF NOT EXISTS idx_access_events_ip ON access_events(ip,created DESC);
         CREATE INDEX IF NOT EXISTS idx_transactions_user ON transactions(user_id,created DESC);
         ''')
+        c.executescript('''
+        CREATE TABLE IF NOT EXISTS pro_users(user_id INTEGER PRIMARY KEY);
+        CREATE TABLE IF NOT EXISTS pro_devices(device_hash TEXT NOT NULL,user_id INTEGER NOT NULL,UNIQUE(device_hash,user_id));
+        CREATE TABLE IF NOT EXISTS extra_accounts(user_id INTEGER PRIMARY KEY,owner_id INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS ip_bans(ip TEXT PRIMARY KEY,created REAL NOT NULL,reason TEXT NOT NULL);
+        ''')
         cols={r['name'] for r in c.execute('PRAGMA table_info(users)')}
         if 'fingerprint_hash' not in cols: c.execute('ALTER TABLE users ADD COLUMN fingerprint_hash TEXT')
         c.execute('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_fingerprint ON users(fingerprint_hash) WHERE fingerprint_hash IS NOT NULL')
@@ -145,26 +151,28 @@ def register(email,password,otp,raw_device,ip,fingerprint):
     if len(password)<10: return None,'weak_password'
     with db() as c:
         subjects=[dh,fh]+([ih] if BAN_IP else [])
-        for subject in subjects:
+        pro=c.execute('SELECT user_id FROM pro_devices WHERE device_hash=?',(dh,)).fetchone()
+        for subject in ([] if pro else subjects):
             b=c.execute('SELECT until FROM bans WHERE subject_hash=?',(subject,)).fetchone()
             if b and b['until']>now: return None,'banned_2h'
         # Email OTP is disabled by design: account access is protected by password,
         # device binding, rate limits and server-side IP risk monitoring.
         existing=c.execute('SELECT id FROM users WHERE device_hash=? OR fingerprint_hash=?',(dh,fh)).fetchone()
-        if existing:
+        if existing and not pro:
             c.execute('DELETE FROM sessions WHERE user_id=?',(existing['id'],))
             c.execute('INSERT OR REPLACE INTO bans VALUES(?,?,?)',(dh,now+7200,'duplicate_device_registration'))
             c.execute('INSERT OR REPLACE INTO bans VALUES(?,?,?)',(fh,now+7200,'duplicate_device_registration'))
             if BAN_IP: c.execute('INSERT OR REPLACE INTO bans VALUES(?,?,?)',(ih,now+7200,'duplicate_device_registration'))
             return None,'duplicate_device_banned'
         try:
-            cur=c.execute('INSERT INTO users(email,password_hash,device_hash,fingerprint_hash,created,verified,points) VALUES(?,?,?,?,?,1,?)',(email,_pw_hash(password),dh,fh,now,WELCOME_POINTS))
+            cur=c.execute('INSERT INTO users(email,password_hash,device_hash,fingerprint_hash,created,verified,points) VALUES(?,?,?,?,?,1,?)',(email,_pw_hash(password),'extra:'+secrets.token_hex(16) if pro else dh,None if pro else fh,now,0 if pro else WELCOME_POINTS))
             uid=cur.lastrowid
-            c.execute('INSERT INTO transactions(user_id,delta,reason,created) VALUES(?,?,?,?)',(uid,WELCOME_POINTS,'welcome_bonus_first_signup',now))
+            if pro: c.execute('INSERT INTO extra_accounts VALUES(?,?)',(uid,pro['user_id']))
+            else: c.execute('INSERT INTO transactions(user_id,delta,reason,created) VALUES(?,?,?,?)',(uid,WELCOME_POINTS,'welcome_bonus_first_signup',now))
             c.execute('DELETE FROM email_codes WHERE email=?',(email,))
         except sqlite3.IntegrityError:
             return None,'email_exists'
-    return {'id':uid,'email':email,'points':WELCOME_POINTS},'ok'
+    return {'id':uid,'email':email,'points':0 if pro else WELCOME_POINTS},'ok'
 
 def login(email,password,raw_device,ip,fingerprint):
     email=email.strip().lower(); now=time.time(); dh=device_hash(raw_device); ih=ip_hash(ip); fh=fingerprint_hash(fingerprint)
@@ -176,11 +184,14 @@ def login(email,password,raw_device,ip,fingerprint):
             c.execute('INSERT OR REPLACE INTO login_attempts VALUES(?,?,0)',(fh,now))
     with db() as c:
         subjects=[dh,fh]+([ih] if BAN_IP else [])
-        for subject in subjects:
+        u=c.execute('SELECT * FROM users WHERE email=?',(email,)).fetchone()
+        ok=bool(u and _pw_ok(password,u['password_hash']))
+        is_pro=ok and bool(c.execute('SELECT 1 FROM pro_users WHERE user_id=?',(u['id'],)).fetchone())
+        exempt=is_pro or bool(c.execute('SELECT 1 FROM pro_devices WHERE device_hash=?',(dh,)).fetchone()) or (ok and bool(c.execute('SELECT 1 FROM extra_accounts e JOIN pro_users p ON p.user_id=e.owner_id WHERE e.user_id=?',(u['id'],)).fetchone()))
+        for subject in ([] if exempt else subjects):
             b=c.execute('SELECT until FROM bans WHERE subject_hash=?',(subject,)).fetchone()
             if b and b['until']>now: return None,'banned_2h'
-        u=c.execute('SELECT * FROM users WHERE email=?',(email,)).fetchone()
-        if not u or not _pw_ok(password,u['password_hash']):
+        if not ok:
             row=c.execute('SELECT window_start,attempts FROM login_attempts WHERE ip_hash=?',(fh,)).fetchone()
             start=row['window_start'] if row and now-row['window_start']<900 else now
             attempts=(row['attempts'] if row and now-row['window_start']<900 else 0)+1
@@ -189,12 +200,17 @@ def login(email,password,raw_device,ip,fingerprint):
         c.execute('DELETE FROM login_attempts WHERE ip_hash=?',(fh,))
         if u['disabled']: return None,'account_disabled'
         if not u['verified']: return None,'email_not_verified'
-        if not hmac.compare_digest(u['device_hash'],dh):
+        if is_pro: c.execute('INSERT OR IGNORE INTO pro_devices VALUES(?,?)',(dh,u['id']))
+        if exempt: return {'id':u['id'],'email':u['email'],'points':u['points']},'ok'
+        if u['device_hash'].startswith('extra:'):
+            try: c.execute('UPDATE users SET device_hash=?,fingerprint_hash=? WHERE id=?',(dh,fh,u['id']))
+            except sqlite3.IntegrityError: return None,'device_in_use_contact_admin'
+        elif not hmac.compare_digest(u['device_hash'],dh):
             c.execute('INSERT OR REPLACE INTO bans VALUES(?,?,?)',(dh,now+7200,'device_mismatch'))
             c.execute('INSERT OR REPLACE INTO bans VALUES(?,?,?)',(fh,now+7200,'device_mismatch'))
             if BAN_IP: c.execute('INSERT OR REPLACE INTO bans VALUES(?,?,?)',(ih,now+7200,'device_mismatch'))
             return None,'device_mismatch_banned'
-        if not u['fingerprint_hash']:
+        if not u['fingerprint_hash'] and not u['device_hash'].startswith('extra:'):
             try: c.execute('UPDATE users SET fingerprint_hash=? WHERE id=?',(fh,u['id']))
             except sqlite3.IntegrityError: return None,'device_mismatch_banned'
         c.execute('UPDATE users SET points=points WHERE id=?',(u['id'],))
@@ -230,7 +246,7 @@ def admin_login(password):
     with db() as c: row=c.execute('SELECT password_hash FROM admin_credentials WHERE id=1').fetchone()
     return bool(row and _pw_ok(password,row['password_hash']))
 def admin_users():
-    with db() as c: return [dict(x) for x in c.execute('SELECT id,email,created,verified,points,disabled FROM users ORDER BY id DESC LIMIT 500')]
+    with db() as c: return [dict(x) for x in c.execute('SELECT id,email,created,verified,points,disabled,EXISTS(SELECT 1 FROM pro_users p WHERE p.user_id=users.id) AS pro FROM users ORDER BY id DESC LIMIT 500')]
 def user_points(uid):
     with db() as c:
         r=c.execute('SELECT points FROM users WHERE id=?',(uid,)).fetchone(); return int(r['points']) if r else 0
@@ -308,10 +324,71 @@ def admin_ip_summary():
                           ORDER BY alerts DESC,visits DESC LIMIT 200''',(time.time()-30*86400,)).fetchall()
     return [dict(x) for x in rows]
 
-def admin_ban_ip(ip, hours=2, reason='admin_review'):
-    ip=str(ip or '').strip()
-    if not ip or len(ip)>64 or hours<1 or hours>720: return False
-    with db() as c:
-        c.execute('INSERT OR REPLACE INTO bans(subject_hash,until,reason) VALUES(?,?,?)',
-                  (ip_hash(ip),time.time()+hours*3600,str(reason)[:100]))
+def _norm_ip(ip):
+    try: return str(ipaddress.ip_address(str(ip or '').strip()))
+    except ValueError: return None
+
+def admin_ban_ip(ip, reason='admin_review'):
+    ip=_norm_ip(ip)
+    if not ip: return False
+    with db() as c: c.execute('INSERT OR REPLACE INTO ip_bans VALUES(?,?,?)',(ip,time.time(),str(reason)[:100]))
     return True
+
+def admin_unban_ip(ip):
+    ip=_norm_ip(ip)
+    if not ip: return False
+    with db() as c:
+        c.execute('DELETE FROM ip_bans WHERE ip=?',(ip,))
+        c.execute('DELETE FROM bans WHERE subject_hash=?',(ip_hash(ip),))
+    return True
+
+def ip_banned(ip):
+    with db() as c: return bool(c.execute('SELECT 1 FROM ip_bans WHERE ip=?',(_norm_ip(ip),)).fetchone())
+
+def admin_banned_ips():
+    with db() as c: return [dict(x) for x in c.execute('SELECT ip,created FROM ip_bans ORDER BY created DESC')]
+
+def is_pro(user_id):
+    with db() as c: return bool(c.execute('SELECT 1 FROM pro_users WHERE user_id=?',(user_id,)).fetchone())
+
+def set_pro(user_id, enabled):
+    with db() as c:
+        u=c.execute('SELECT device_hash,fingerprint_hash FROM users WHERE id=?',(user_id,)).fetchone()
+        if not u: return False
+        if enabled:
+            c.execute('INSERT OR IGNORE INTO pro_users VALUES(?)',(user_id,))
+            if not u['device_hash'].startswith('extra:'):
+                c.execute('INSERT OR IGNORE INTO pro_devices VALUES(?,?)',(u['device_hash'],user_id))
+            c.execute('DELETE FROM bans WHERE subject_hash IN (?,?)',(u['device_hash'],u['fingerprint_hash']))
+        else:
+            c.execute('DELETE FROM pro_users WHERE user_id=?',(user_id,))
+            c.execute('DELETE FROM pro_devices WHERE user_id=?',(user_id,))
+    return True
+
+def admin_set_password(user_id, new):
+    if len(new)<10: return False,'weak_password'
+    with db() as c:
+        if c.execute('UPDATE users SET password_hash=? WHERE id=?',(_pw_hash(new),user_id)).rowcount!=1: return False,'user_not_found'
+        c.execute('DELETE FROM sessions WHERE user_id=?',(user_id,))
+    return True,'ok'
+
+def change_password(user_id, current, new):
+    with db() as c: u=c.execute('SELECT password_hash FROM users WHERE id=?',(user_id,)).fetchone()
+    if not u or not _pw_ok(current,u['password_hash']): return False,'wrong_current_password'
+    return admin_set_password(user_id,new)
+
+def change_admin_password(current, new):
+    if not admin_login(current): return False,'wrong_current_password'
+    if len(new)<10: return False,'weak_password'
+    with db() as c:
+        c.execute('UPDATE admin_credentials SET password_hash=? WHERE id=1',(_pw_hash(new),))
+        c.execute("DELETE FROM sessions WHERE role='admin'")
+    return True,'ok'
+
+def admin_throttled(ip):
+    key='admin:'+ip_hash(ip); now=time.time()
+    with db() as c:
+        r=c.execute('SELECT window_start,attempts FROM login_attempts WHERE ip_hash=?',(key,)).fetchone()
+        if not r or now-r['window_start']>=900: r={'window_start':now,'attempts':0}
+        c.execute('INSERT OR REPLACE INTO login_attempts VALUES(?,?,?)',(key,r['window_start'],r['attempts']+1))
+        return r['attempts']>=10

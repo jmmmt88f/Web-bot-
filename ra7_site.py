@@ -181,6 +181,7 @@ async def h_login(request):
 async def h_me(request):
     u=_user(request)
     if not u: return _auth_error()
+    u["pro"]=auth.is_pro(u["id"])
     u["transactions"]=auth.transactions(u["id"])
     return _json({"ok":True,"user":u,"create_cost":auth.CREATE_COST,"join_cost":auth.JOIN_COST,"play_cost":auth.PLAY_COST})
 
@@ -189,6 +190,7 @@ async def h_logout(request):
     resp=_json({"ok":True}); auth.clear_session_cookie(resp); return resp
 
 async def h_admin_login(request):
+    if auth.admin_throttled(_client_ip(request)): return _json({"ok":False,"error":"rate_limited"},429)
     try: body=await request.json()
     except Exception: return _json({"ok":False,"error":"bad_request"},400)
     if not await asyncio.to_thread(auth.admin_login,str(body.get("password",""))): return _json({"ok":False,"error":"invalid_admin_password"},401)
@@ -218,19 +220,59 @@ async def h_admin_access(request):
     if not _admin(request): return _auth_error()
     return _json({"ok": True, "events": auth.admin_access_events(), "ips": auth.admin_ip_summary()})
 
+async def _body(request):
+    try:
+        b=await request.json()
+        return b if isinstance(b,dict) else {}
+    except Exception: return {}
+
+def _result(ok, error='bad_request'):
+    return _json({"ok":True}) if ok else _json({"ok":False,"error":error},400)
+
 async def h_admin_ban_ip(request):
     if not _admin(request): return _auth_error()
-    try:
-        body=await request.json()
-        ip=str(body.get("ip","")).strip()
-        hours=int(body.get("hours",2))
-        reason=str(body.get("reason","admin_review"))
-    except Exception:
-        return _json({"ok":False,"error":"bad_request"},400)
-    if not auth.admin_ban_ip(ip,hours,reason):
-        return _json({"ok":False,"error":"invalid_ip_or_duration"},400)
-    auth.log_access(_client_ip(request), request.path, request.method, 'admin_ip_ban', details=ip)
-    return _json({"ok":True})
+    ip=str((await _body(request)).get("ip","")).strip()
+    if ip==_client_ip(request): return _result(False,"cannot_ban_own_ip")
+    ok=auth.admin_ban_ip(ip)
+    if ok: auth.log_access(_client_ip(request), request.path, request.method, 'admin_ip_ban', details=ip)
+    return _result(ok,"invalid_ip")
+
+async def h_admin_unban_ip(request):
+    if not _admin(request): return _auth_error()
+    return _result(auth.admin_unban_ip((await _body(request)).get("ip","")),"invalid_ip")
+
+async def h_admin_banned(request):
+    if not _admin(request): return _auth_error()
+    return _json({"ok":True,"bans":auth.admin_banned_ips()})
+
+async def h_admin_pro(request):
+    if not _admin(request): return _auth_error()
+    b=await _body(request)
+    try: uid=int(b.get("user_id"))
+    except (TypeError,ValueError): return _result(False)
+    return _result(auth.set_pro(uid,b.get("pro") is True),"user_not_found")
+
+async def h_admin_password(request):
+    if not _admin(request): return _auth_error()
+    b=await _body(request)
+    try: uid=int(b.get("user_id"))
+    except (TypeError,ValueError): return _result(False)
+    return _result(*auth.admin_set_password(uid,str(b.get("password",""))))
+
+async def h_owner_password(request):
+    if not _admin(request): return _auth_error()
+    b=await _body(request)
+    ok,err=auth.change_admin_password(str(b.get("current","")),str(b.get("new","")))
+    if not ok: return _result(False,err)
+    resp=_json({"ok":True}); auth.set_session_cookie(resp,auth.new_session(None,"admin")); return resp
+
+async def h_change_password(request):
+    user=_user(request)
+    if not user: return _auth_error()
+    b=await _body(request)
+    ok,err=await asyncio.to_thread(auth.change_password,user["id"],str(b.get("current","")),str(b.get("new","")))
+    if not ok: return _result(False,err)
+    resp=_json({"ok":True}); auth.set_session_cookie(resp,auth.new_session(user["id"],"user")); return resp
 
 async def h_admin_coupon_create(request):
     if not _admin(request): return _auth_error()
@@ -316,9 +358,10 @@ async def _build(j):
         j["bot"], j["bot_name"], j["bot_uid"] = bot, bot.name, str(bot.uid)
 
         j["stage"], j["msg"] = "join", "join"
-        if not auth.debit(j["user_id"], auth.JOIN_COST, "join_music_squad"):
+        cost = 0 if auth.is_pro(j["user_id"]) else auth.JOIN_COST
+        if not auth.debit(j["user_id"], cost, "join_music_squad"):
             raise RuntimeError("insufficient_points_for_join")
-        j["charged_join"] = auth.JOIN_COST
+        j["charged_join"] = cost
         joined = await bot.join(j["team_code"])
         if not joined:
             raise RuntimeError("team_join_failed")
@@ -366,10 +409,11 @@ async def h_create(request):
     if not (4 <= len(team_code) <= 12): return _json({"ok": False, "error": "bad_code"})
     live = [j for j in jobs.values() if j["state"] in ("running", "ready")]
     if len(live) >= MAX_BOTS: return _json({"ok": False, "error": "busy"})
+    pro = auth.is_pro(user["id"])
     for j in live:
-        if j.get("user_id") == user["id"]:
+        if not pro and j.get("user_id") == user["id"]:
             return _json({"ok": True, "token": j["token"], "resumed": True})
-    cost = auth.CREATE_COST
+    cost = 0 if pro else auth.CREATE_COST
     if not auth.debit(user["id"], cost, "create_music_bot"):
         return _json({"ok": False, "error": "insufficient_points", "required": cost, "balance": auth.user_points(user["id"])}, 402)
     token = secrets.token_urlsafe(32)
@@ -397,6 +441,13 @@ async def h_status(request):
     if not j:
         return _json({"ok": False, "error": "no_job"}, 404)
     return _json(_public(j))
+
+
+async def h_bots(request):
+    user=_user(request)
+    if not user: return _auth_error()
+    return _json({"ok":True,"bots":[{"token":t,"name":j.get("bot_name"),"state":j["state"],"code":j.get("team_code")}
+                  for t,j in jobs.items() if j.get("user_id")==user["id"] and j["state"] in ("running","ready")]})
 
 
 async def _ctl(request, fn):
@@ -434,7 +485,8 @@ async def h_join(request):
         code = re.sub(r"\D", "", str(body.get("code", "")))
         if not (4 <= len(code) <= 12):
             return {"ok": False, "error": "bad_code"}
-        if not auth.debit(j["user_id"], auth.JOIN_COST, "join_music_squad"):
+        cost = 0 if auth.is_pro(j["user_id"]) else auth.JOIN_COST
+        if not auth.debit(j["user_id"], cost, "join_music_squad"):
             return {"ok": False, "error": "insufficient_points", "balance": auth.user_points(j["user_id"])}
         try:
             if bot.in_team:
@@ -442,10 +494,10 @@ async def h_join(request):
                 await asyncio.sleep(1)
             ok = await bot.join(code)
         except Exception:
-            auth.refund(j["user_id"], auth.JOIN_COST, "squad_join_exception_refund")
+            auth.refund(j["user_id"], cost, "squad_join_exception_refund")
             raise
         if not ok:
-            auth.refund(j["user_id"], auth.JOIN_COST, "squad_join_failed_refund")
+            auth.refund(j["user_id"], cost, "squad_join_failed_refund")
         return {"ok": ok, "error": None if ok else "join_failed", "balance": auth.user_points(j["user_id"])}
     return await _ctl(request, fn)
 
@@ -506,6 +558,9 @@ async def security_headers(request, handler):
         auth.log_access(_client_ip(request), request.path, request.method, 'visit')
     except Exception:
         log.exception("access audit write failed")
+    owner_path = request.path == "/admin-panel" or request.path.startswith(("/api/admin/", "/static/shared.css", "/static/admin.html"))
+    if not owner_path and auth.ip_banned(_client_ip(request)):
+        return web.Response(status=403, text="تم حظر عنوان IP الخاص بك من هذا الموقع.")
     response = await handler(request)
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "DENY")
@@ -531,12 +586,19 @@ def build_app():
     app.router.add_get("/api/admin/users", h_admin_users)
     app.router.add_get("/api/admin/access", h_admin_access)
     app.router.add_post("/api/admin/access/ban", h_admin_ban_ip)
+    app.router.add_post("/api/admin/access/unban", h_admin_unban_ip)
+    app.router.add_get("/api/admin/access/bans", h_admin_banned)
+    app.router.add_post("/api/admin/users/pro", h_admin_pro)
+    app.router.add_post("/api/admin/users/password", h_admin_password)
+    app.router.add_post("/api/admin/password", h_owner_password)
+    app.router.add_post("/api/auth/password", h_change_password)
     app.router.add_post("/api/admin/credits/add", h_admin_credit)
     app.router.add_post("/api/admin/coupons", h_admin_coupon_create)
     app.router.add_get("/api/admin/coupons", h_admin_coupons)
     app.router.add_post("/api/coupons/redeem", h_coupon_redeem)
     app.router.add_post("/api/bot/create", h_create)
     app.router.add_get("/api/bot/status", h_status)
+    app.router.add_get("/api/bot/list", h_bots)
     app.router.add_post("/api/bot/join", h_join)
     app.router.add_post("/api/bot/play", h_play)
     app.router.add_post("/api/bot/action", h_action)

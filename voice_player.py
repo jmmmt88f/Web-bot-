@@ -213,7 +213,7 @@ def _run_once(cmd, label, timeout=90):
         return False, "timeout"
     except Exception as e:
         return False, str(e)
-    if r.returncode == 0:
+    if r.returncode in (0, 101):          # 101 = توقف بعد أول ملف (--max-downloads)
         HELLXlog("YTDLP", f"{label}: OK")
         return True, ""
     err = (r.stderr or r.stdout or "").strip()
@@ -246,6 +246,21 @@ def _short_err(errs):
         if e:
             return e.strip().splitlines()[-1][:70]
     return ""
+
+
+def _search_terms(title):
+    """عدة صيغ لاسم الأغنية، من الأدق إلى الأبسط."""
+    t = _clean_title(title)
+    simple = re.sub(r"#\S+|[\(\[\{【].*?[\)\]\}】]", " ", t)
+    simple = re.split(r"[|｜•]|//", simple)[0]
+    simple = re.sub(r"\b(official|music|video|audio|lyrics?)\b|حصريا|الفيديو كليب|فيديو كليب|كلمات", " ", simple, flags=re.I)
+    words = re.sub(r"[^\w\s]", " ", simple).split()
+    terms = []
+    for x in (t, " ".join(words), " ".join(words[:4])):
+        x = x.strip()
+        if x and x not in terms:
+            terms.append(x)
+    return terms
 
 
 def _download_audio(target, raw_path, ffmpeg_path, title_hint=""):
@@ -291,15 +306,15 @@ def _download_audio(target, raw_path, ffmpeg_path, title_hint=""):
         q = (title_hint or "").strip()
         if not q and _is_youtube(target):
             q = _yt_title(target)
-        terms = []
-        for t in (_clean_title(q), q):
-            if t and t not in terms:
-                terms.append(t)
-        for term in terms:
-            ok, err = attempt([f"scsearch1:{term}"], "soundcloud")
+        for term in _search_terms(q):
+            # نجرّب حتى 5 نتائج: نتخطى المقاطع المحمية أو المعاينات القصيرة ونتوقف عند أول ملف
+            ok, err = attempt(["-i", "--match-filters", "duration>?45", "--max-downloads", "1",
+                               f"scsearch5:{term}"], "soundcloud")
             if ok:
                 return "SoundCloud"
-    why = _short_err(errs)
+    # نعرض السبب الحقيقي (خطأ يوتيوب) بدل "ما نزل ملف" من البحث البديل
+    real = [e for e in errs if "wrote no audio file" not in e]
+    why = _short_err(real[:1]) or "ما لقينا نسخة قابلة للتنزيل"
     raise RuntimeError("تعذر التحميل" + (f": {why}" if why else "") + " — جرّب اسماً آخر أو رابط SoundCloud")
 
 
