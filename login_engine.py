@@ -117,7 +117,45 @@ async def version_config(client_http, region="IND"):
     return FALLBACK_RELEASE, FALLBACK_VERSION, FALLBACK_SERVER
 
 
-async def get_access_token(client_http, uid, password):
+async def get_access_token(client_http, uid, password, region="IND"):
+    """يرجع (open_id, access_token, platform) أو None.
+    1) النقطة الجديدة v2 (JSON) — نفس اللي يسجّل فيها المولّد حسابات OB56 (الحسابات الجديدة ما تقبلها النقطة القديمة)
+    2) النقطة القديمة (form) — للحسابات القديمة
+    كل فشل يُطبع بسببه الحقيقي (HTTP + جزء من الرد) بدل رسالة عامة."""
+    try:
+        from guest_generator import Config as _GC, _msdk_ua_for_region as _ua
+        v2 = (_GC.URL_TOKEN_GRANT, _GC.APP_ID, _GC.CLIENT_SECRET, _ua(region))
+    except Exception as e:
+        print(f"[!] token v2 unavailable: {e}")
+        v2 = None
+
+    if v2:
+        url2, cid, secret, ua2 = v2
+        body = {"uid": int(uid) if str(uid).isdigit() else str(uid), "password": str(password),
+                "client_id": cid, "client_secret": secret, "client_type": 2, "response_type": "token"}
+        hdr = {"Host": "100067.connect.garena.com", "Accept": "application/json",
+               "Accept-Encoding": "gzip", "Connection": "Keep-Alive",
+               "Content-Type": "application/json; charset=utf-8", "User-Agent": ua2}
+        for att in range(3):
+            try:
+                r = await client_http.post(url2, headers=hdr, json=body)
+                if r.status_code == 200:
+                    rd = r.json()
+                    d = rd.get("data") if isinstance(rd.get("data"), dict) else rd
+                    if d.get("open_id") and d.get("access_token"):
+                        return d["open_id"], d["access_token"], d.get("platform", 4)
+                    print(f"[-] token v2: unexpected body {str(r.text)[:140]}")
+                    break
+                print(f"[-] token v2: HTTP {r.status_code} {str(r.text)[:140]}")
+                if r.status_code == 429:
+                    await asyncio.sleep(3.0 * (att + 1))
+                    continue
+                if r.status_code in (400, 401, 403):
+                    break
+            except Exception as e:
+                print(f"[-] token v2 error: {e}")
+            await asyncio.sleep(0.5 * (att + 1))
+
     url = "https://100067.connect.garena.com/oauth/guest/token/grant"
     hdrs = {
         "Host": "100067.connect.garena.com",
@@ -136,9 +174,12 @@ async def get_access_token(client_http, uid, password):
             r = await client_http.post(url, headers=hdrs, data=data)
             if r.status_code == 200:
                 rd = r.json()
-                return rd.get("open_id"), rd.get("access_token"), rd.get("platform", 4)
-        except Exception:
-            pass
+                if rd.get("open_id") and rd.get("access_token"):
+                    return rd.get("open_id"), rd.get("access_token"), rd.get("platform", 4)
+            else:
+                print(f"[-] token legacy: HTTP {r.status_code} {str(r.text)[:140]}")
+        except Exception as e:
+            print(f"[-] token legacy error: {e}")
         await asyncio.sleep(0.5)
     return None
 
@@ -265,9 +306,9 @@ async def do_login(uid, password, region_pref="IND"):
         print(f"[+] Version: {client_version} | Release: {release_version}")
 
         print("[*] Getting Access Token...")
-        tg = await get_access_token(client_http, uid, password)
+        tg = await get_access_token(client_http, uid, password, region_pref)
         if not tg:
-            print("[-] Invalid credentials"); return None
+            print("[-] Token request failed (see the lines above for the HTTP reason)"); return None
         open_id, access_token, platform = tg
 
         print("[*] Building MajorLogin payload...")
