@@ -21,14 +21,14 @@ from app_2 import build_ob55_online_auth, JoinSq_original, MahirAccepted
 from xC4 import Emote_k, ExiT, OpEnSq, cHSq, SEnd_InV, xSEndMsg
 try:
     from Pb2 import DEcwHisPErMsG_pb2
-except Exception:          # ما نوقف البوت لو الملف ناقص
+except Exception:
     DEcwHisPErMsG_pb2 = None
 
 log = logging.getLogger("squad_bot")
 
-ALONE_GRACE = int(os.environ.get("ALONE_GRACE_SECONDS", "45"))                                              # ثواني بعد ما يصير وحده قبل ما يطلع
+ALONE_GRACE = int(os.environ.get("ALONE_GRACE_SECONDS", "45"))
 WATCH_EVERY = 10
-IDLE_LEAVE = int(os.environ.get("IDLE_LEAVE_MINUTES", "20")) * 60   # 0 = إيقاف الخروج عند الخمول
+IDLE_LEAVE = int(os.environ.get("IDLE_LEAVE_MINUTES", "20")) * 60
 
 
 def _walk_ints(o, out):
@@ -43,7 +43,6 @@ def _walk_ints(o, out):
 
 
 def _looks_like_uid(n):
-    # أيدي لاعب: 9-11 خانة، نستبعد التوقيتات وأيديات الرقصات
     if not (100_000_000 <= n <= 99_999_999_999):
         return False
     if 1_500_000_000 <= n <= 2_100_000_000:
@@ -51,6 +50,7 @@ def _looks_like_uid(n):
     if 900_000_000 <= n <= 910_000_000:
         return False
     return True
+
 
 EMOTE_DELAY = 4.0
 
@@ -67,25 +67,25 @@ EVO_MAP = {
 }
 
 HELP_TEXT = (
-    "[FF69B4]🎵 أوامر الموسيقى 🎵\n"
+    "[00FFFF]🎵 أوامر الموسيقى  [00FF7F]| @jmt8f\n"
     "[FFD700]@play اسم أغنية  ← بحث وتشغيل\n"
     "[FFD700]@play رابط  ← تشغيل من رابط\n"
-    "[FFD700]!search كلمات  ← عرض نتائج البحث\n"
-    "[FFFFFF]!next / !previous  ← تنقل بين النتائج\n"
-    "[FFFFFF]!select رقم  ← تشغيل نتيجة\n"
+    "[FFD700]@search كلمات  ← عرض نتائج البحث\n"
+    "[FFFFFF]@next / @previous  ← تنقل بين النتائج\n"
+    "[FFFFFF]@select رقم  ← تشغيل نتيجة\n"
     "[00FF7F]@stop  ← إيقاف مؤقت\n"
     "[00FF7F]@resume  ← متابعة\n"
-    "[00FF7F]!status  ← الأغنية الحالية\n"
-    "[00FF7F]!sound 1-200  ← مستوى الصوت\n"
-    "[FF8C00]!dance اسم/رقم  ← رقصة\n"
-    "[FF8C00]!em  ← كل الرقصات\n"
-    "[FF8C00]!evo_list  ← أسماء الرقصات\n"
-    "[FF8C00]!5 / !3 / !6  ← ينشئ فريق ويدعوك"
-    "[FF4500]@leave  ← خروج البوت"
+    "[00FF7F]@status  ← الأغنية الحالية\n"
+    "[00FF7F]@sound 1-200  ← مستوى الصوت\n"
+    "[FFD700]@dance اسم/رقم  ← رقصة\n"
+    "[FFD700]@em  ← كل الرقصات\n"
+    "[FFD700]@evo_list  ← أسماء الرقصات\n"
+    "[00FFFF]@5 / @3 / @6  ← ينشئ فريق ويدعوك\n"
+    "[FF0000]@leave  ← خروج البوت"
 )
 
 EVO_LIST_TEXT = (
-    "[FF69B4]» EVO «\n"
+    "[00FFFF]» EVO  [00FF7F]| @jmt8f «\n"
     "[FFD700]scarlet 909039011\n"
     "tiger , woodpecker 909042008\n"
     "dreamland , m60 909051003\n"
@@ -94,12 +94,11 @@ EVO_LIST_TEXT = (
     "m4a1 , m4 909033001 , mp40 909040010\n"
     "100lvl 909042007 , throne 909000014\n"
     "heart , love 909000045 , laugh , lol 909000002\n"
-    "[00FFFF]!dance {name or id} [uid]"
+    "[00FFFF]@dance {name or id} [uid]"
 )
 
 
 def _load_emote_maps():
-    """يرجع (إيفو: رقم->ايدي, عادية: رقم نص->ايدي) من emotes.json و singele_emote.json"""
     base = os.path.dirname(os.path.abspath(__file__))
     evo, single = {}, {}
     try:
@@ -121,23 +120,32 @@ def _fmt(sec):
 
 
 def _ytdl_search(query, n=1):
-    """يرجع قائمة نتائج [{title,url,channel,duration}]"""
     import yt_dlp
-    opts = {"quiet": True, "skip_download": True, "extract_flat": True, "noplaylist": True, "extractor_args": {"youtube": {"player_client": ["android", "ios", "web"]}}}
+    opts = {
+        "quiet": True,
+        "skip_download": True,
+        "extract_flat": True,
+        "noplaylist": True,
+        "extractor_args": {"youtube": {"player_client": ["android", "ios", "web"]}},
+    }
     with yt_dlp.YoutubeDL(opts) as ydl:
         if query.startswith(("http://", "https://")):
             info = ydl.extract_info(query, download=False)
-            return [{"title": info.get("title") or query,
-                     "url": info.get("webpage_url") or query,
-                     "channel": info.get("uploader") or info.get("channel") or "",
-                     "duration": int(info.get("duration") or 0)}]
+            return [{
+                "title": info.get("title") or query,
+                "url": info.get("webpage_url") or query,
+                "channel": info.get("uploader") or info.get("channel") or "",
+                "duration": int(info.get("duration") or 0),
+            }]
         info = ydl.extract_info(f"ytsearch{n}:{query}", download=False)
     out = []
     for e in info.get("entries") or []:
-        out.append({"title": e.get("title") or "?",
-                    "url": e.get("url") or f"https://www.youtube.com/watch?v={e.get('id')}",
-                    "channel": e.get("uploader") or e.get("channel") or "",
-                    "duration": int(e.get("duration") or 0)})
+        out.append({
+            "title": e.get("title") or "?",
+            "url": e.get("url") or f"https://www.youtube.com/watch?v={e.get('id')}",
+            "channel": e.get("uploader") or e.get("channel") or "",
+            "duration": int(e.get("duration") or 0),
+        })
     return out
 
 
@@ -179,7 +187,7 @@ class SquadBot:
         self._tasks = []
         self.closed = False
 
-        self.persistent = False          # يقبل الدعوات ويبقى أونلاين
+        self.persistent = False
         self._last_invite = None
         self.owner_uid = None
         self.voice_region_id = None
@@ -188,10 +196,10 @@ class SquadBot:
 
         self.voice = None
         self._search_results = []
-        self.command_hook = None          # للبوت الصديق: async fn(bot, cmd, args, sender_uid, private) -> True إذا عالج الأمر
-        self.quiet = False                # جلسة سريعة (من تيليجرام): بدون ترحيب ولا صوت
-        self._others = {}                # لاعبين انكشفوا بالفريق: uid -> آخر مرة انشافوا
-        self._roster_sigs = set()        # أشكال الحزم اللي تحمل قائمة الأعضاء (يتعلمها البوت)
+        self.command_hook = None
+        self.quiet = False
+        self._others = {}
+        self._roster_sigs = set()
         self._alone_since = None
         self._last_activity = time.time()
         self._watch_task = None
@@ -199,7 +207,6 @@ class SquadBot:
         self._search_page = 0
         self._em_task = None
 
-    # ───────────── الاتصال ─────────────
     def _spawn(self, coro):
         t = asyncio.create_task(coro)
         self._tasks.append(t)
@@ -207,7 +214,6 @@ class SquadBot:
 
     async def connect(self):
         r = self.login
-        # الشات: مصادقة البداية (طريقة بوت صاحبك)
         self.chat_r, self.chat_w = await asyncio.wait_for(
             asyncio.open_connection(r["chat_ip"], int(r["chat_port"])), 10)
         self.chat_w.write(bytes.fromhex(
@@ -218,7 +224,6 @@ class SquadBot:
         self._chat_ts = time.time()
         await asyncio.sleep(1)
 
-        # الأونلاين (OB56)
         auth, _ = build_ob55_online_auth(self.uid, self.token, self.ts, self.key, self.iv)
         self.online_r, self.online_w = await asyncio.wait_for(
             asyncio.open_connection(r["online_ip"], int(r["online_port"])), 10)
@@ -227,8 +232,12 @@ class SquadBot:
         self._spawn(self._online_read_loop())
         self._spawn(self._keepalive(self.online_w))
 
-        self.voice = VoicePlayer(str(self.uid), region_prefix=self.region.upper(),
-                                 ext_region=self.region.lower()[:2], send_chat=self.say)
+        self.voice = VoicePlayer(
+            str(self.uid),
+            region_prefix=self.region.upper(),
+            ext_region=self.region.lower()[:2],
+            send_chat=self.say,
+        )
         self.voice.configure(r.get("login_data_raw"), self.region)
 
     async def _keepalive(self, writer):
@@ -243,9 +252,7 @@ class SquadBot:
         except asyncio.CancelledError:
             pass
 
-    # ───────────── الانضمام ─────────────
     async def _reconnect_chat(self):
-        """يفتح اتصال شات جديد (لو القديم صار خامل ما يستقبل ولا يرسل)"""
         r = self.login
         for t in (self._chat_read_task, self._chat_keep_task):
             if t and not t.done():
@@ -274,12 +281,15 @@ class SquadBot:
             await asyncio.wait_for(self._joined.wait(), timeout)
             return True
         except asyncio.TimeoutError:
-            log.warning("join team %s timed out (bot %s, online_closing=%s)", team_code, self.uid,
-                        self.online_w.transport.is_closing() if self.online_w else None)
+            log.warning(
+                "join team %s timed out (bot %s, online_closing=%s)",
+                team_code,
+                self.uid,
+                self.online_w.transport.is_closing() if self.online_w else None,
+            )
             return False
 
     async def _on_joined(self, f5):
-        """وصلت حزمة الفريق: نربط الشات والصوت ونرسل الترحيب"""
         self.voice_region_id = int(f5.get("17"))
         self.chat_region_id = int(self.voice_region_id / 256 + 0.5) * 256
         try:
@@ -301,7 +311,7 @@ class SquadBot:
                 pass
         if not self.quiet and time.time() - self._chat_ts > 300:
             try:
-                await self._reconnect_chat()          # الشات الخامل ممكن ما يوصله شي، نجدده
+                await self._reconnect_chat()
             except Exception as e:
                 log.warning("chat reconnect failed: %s", e)
         try:
@@ -315,8 +325,7 @@ class SquadBot:
             self.voice.stop()
             self.voice.voice_region_id = None
             self.voice.start(self.voice_region_id)
-        # مهلة أطول بعد مصادقة الفريق؛ لا نرسل قبل تهيئة اتصال الشات.
-        await asyncio.sleep(5)
+        await asyncio.sleep(3)
         if not self.chat_w or self.chat_w.is_closing():
             log.error("WELCOME_NOT_SENT: chat writer is unavailable (uid=%s)", self.uid)
             return
@@ -355,7 +364,6 @@ class SquadBot:
     def in_team(self):
         return bool(self.voice_region_id)
 
-    # ───────────── القراءة ─────────────
     async def _online_read_loop(self):
         try:
             while True:
@@ -377,7 +385,7 @@ class SquadBot:
                 if not data:
                     break
                 if data.hex().startswith("120000"):
-                    asyncio.create_task(self._on_whisper(data))      # رسالة خاصة
+                    asyncio.create_task(self._on_whisper(data))
                 self._chat_buf.extend(data)
                 await self._drain_frames(self._chat_buf, self._on_chat_packet)
         except asyncio.CancelledError:
@@ -410,7 +418,6 @@ class SquadBot:
         f5 = pd.get("5")
         if not isinstance(f5, dict):
             return
-        # دعوة فريق
         code = f5.get("8")
         if isinstance(code, str) and "_" in code and code != self._last_invite and self.persistent and not self.in_team:
             self._last_invite = code
@@ -421,18 +428,12 @@ class SquadBot:
                 log.info("invite accepted code=%s", code)
             except Exception as e:
                 log.warning("accept invite failed: %s", e)
-        # متابعة الأعضاء (للخروج إذا بقى وحده)
         if self.in_team:
             self._track_roster(f5)
-            if os.environ.get("DEBUG_TEAM"):
-                log.info("TEAMPKT keys=%s others=%s alone_since=%s f5=%.700s", sorted(map(str, f5.keys())),
-                         sorted(self._others), self._alone_since, json.dumps(f5, ensure_ascii=False, default=str))
-        # انضممنا لفريق
         if not self.voice_region_id and f5.get("17"):
             await self._on_joined(f5)
 
     def _track_roster(self, f5):
-        """يلتقط أيديات اللاعبين من حزم الفريق. يتعلم أي حزم تحمل القائمة، وإذا وحدة منها ما فيها أحد غيره = وحده"""
         nums = []
         _walk_ints(f5, nums)
         others = {n for n in nums if _looks_like_uid(n) and n != self.uid}
@@ -463,7 +464,6 @@ class SquadBot:
             await self.close()
 
     async def _watch_loop(self):
-        """يطلع من الفريق إذا بقى وحده، أو إذا ما صار أي نشاط مدة طويلة"""
         try:
             while not self.closed and self.in_team:
                 await asyncio.sleep(WATCH_EVERY)
@@ -487,7 +487,6 @@ class SquadBot:
             log.warning("private reply failed: %s", e)
 
     async def _on_whisper(self, data):
-        """رسائل الخاص: نرد على /help و /3 /5 /6"""
         if DEcwHisPErMsG_pb2 is None:
             return
         try:
@@ -496,7 +495,7 @@ class SquadBot:
             uid, ctype, msg = proto.Data.uid, proto.Data.chat_type, proto.Data.msg.strip()
         except Exception:
             return
-        if ctype in (0, 1) or not msg or str(uid) == str(self.uid):     # 0 فريق، 1 قبيلة: نتجاهلهم هنا
+        if ctype in (0, 1) or not msg or str(uid) == str(self.uid):
             return
         log.info("private [%s]: %s", uid, msg)
         if msg.lower().startswith("ra7 "):
@@ -511,7 +510,7 @@ class SquadBot:
             except Exception as e:
                 log.warning("command hook error (private): %s", e)
         if cmd in ("3", "5", "6"):
-            await self._private_reply(uid, f"[B][C][00FFFF]جاري إنشاء فريق {cmd} لاعبين...")
+            await self._private_reply(uid, f"[B][C][00FFFF]جاري إنشاء فريق {cmd} لاعبين...  | @jmt8f")
             ok, text = await self.make_team(int(cmd), int(uid))
             await self._private_reply(uid, ("[B][C][00FF7F]" if ok else "[B][C][FF0000]") + text)
         else:
@@ -525,8 +524,6 @@ class SquadBot:
         message = f5.get("4", "")
         msg_type = str(f5.get("3", 0))
         if not isinstance(message, str) or not message.strip():
-            log.debug("CHAT_PACKET_NO_TEXT keys=%s f5=%s", sorted(map(str, f5.keys())),
-                      json.dumps(f5, ensure_ascii=False, default=str)[:1200])
             return
         if sender == str(self.uid) or not self.in_team:
             return
@@ -542,34 +539,28 @@ class SquadBot:
         self._last_activity = time.time()
         asyncio.create_task(self.handle_command(message.strip(), sender))
 
-    # ───────────── الإرسال ─────────────
     async def say(self, message):
-        """Queue a game-chat message. True means written to the socket, not server-acknowledged."""
         if not self.chat_w or self.chat_w.transport.is_closing():
             log.warning("say(): chat connection is closed, message dropped")
             return False
         try:
             owner = self.owner_uid or self.uid
-            pkt = await HELLXbuild_chat_message(self.uid, owner, message, int(time.time()),
-                                                self.key, self.iv, name=self.name)
+            pkt = await HELLXbuild_chat_message(
+                self.uid, owner, message, int(time.time()), self.key, self.iv, name=self.name
+            )
             self.chat_w.write(pkt)
             await self.chat_w.drain()
-            log.debug("chat message queued (%d chars)", len(str(message)))
             return True
         except Exception as e:
             log.warning("send failed: %s", e)
             return False
 
-    # ───────────── الأوامر ─────────────
     async def handle_command(self, message, sender_uid=None):
         msg = str(message or "").strip()
         if not msg:
             return
         if msg.lower().startswith("ra7 "):
             msg = msg[4:].strip()
-
-        # أوامر الفريق تقبل @help و /help و @help.
-        # بعض واجهات اللعبة تضيف اسم البوت بعد المنشن: @help@BotName.
         raw_parts = msg.split()
         head = raw_parts[0].strip()
         if head.startswith(("/", "!", "@")):
@@ -578,7 +569,7 @@ class SquadBot:
             head = head.split("@", 1)[0]
         if not head:
             return
-        cmd = "!" + head.lower()
+        cmd = "@" + head.lower()
         args = raw_parts[1:]
         log.info("COMMAND_PARSED cmd=%s args=%s sender=%s", cmd, args[:5], sender_uid)
         if self.command_hook:
@@ -590,25 +581,25 @@ class SquadBot:
         try:
             if cmd == "@help":
                 await self.say(M.t("help"))
-            elif cmd == "!play":
+            elif cmd == "@play":
                 if not args:
                     await self.say(M.t("play_usage"))
                     return
                 if args[-1].lower() in ("on", "off"):
                     args = args[:-1]
                 await self._play_query(" ".join(args))
-            elif cmd in ("!3", "!5", "!6"):
+            elif cmd in ("@3", "@5", "@6"):
                 if not sender_uid or not str(sender_uid).isdigit():
                     await self.say(M.t("no_id"))
                     return
                 await self.say(M.t("team_creating", size=cmd[1:]))
                 await self.make_team(int(cmd[1:]), int(sender_uid))
-            elif cmd == "!search":
+            elif cmd == "@search":
                 if not args:
                     await self.say(M.t("usage_search"))
                     return
                 await self._do_search(" ".join(args))
-            elif cmd == "!next":
+            elif cmd == "@next":
                 if not self._search_results:
                     await self.say(M.t("no_results_yet"))
                 elif self._search_page >= len(self._search_results) - 1:
@@ -616,7 +607,7 @@ class SquadBot:
                 else:
                     self._search_page += 1
                     await self._show_search_page()
-            elif cmd in ("!previous", "!prev"):
+            elif cmd in ("@previous", "@prev"):
                 if not self._search_results:
                     await self.say(M.t("no_results_yet"))
                 elif self._search_page <= 0:
@@ -624,7 +615,7 @@ class SquadBot:
                 else:
                     self._search_page -= 1
                     await self._show_search_page()
-            elif cmd == "!select":
+            elif cmd == "@select":
                 if not args or not args[0].isdigit():
                     await self.say(M.t("usage_select"))
                     return
@@ -633,7 +624,7 @@ class SquadBot:
                     await self.say(M.t("invalid_selection"))
                     return
                 await self._play_item(self._search_results[idx])
-            elif cmd == "!sound":
+            elif cmd == "@sound":
                 if not args or not args[0].isdigit() or not (1 <= int(args[0]) <= 200):
                     await self.say(M.t("usage_sound"))
                     return
@@ -643,13 +634,13 @@ class SquadBot:
                 await self._stop()
             elif cmd == "@resume":
                 await self._resume()
-            elif cmd == "!status":
+            elif cmd == "@status":
                 await self._status()
-            elif cmd == "!evo_list":
+            elif cmd == "@evo_list":
                 await self.say(EVO_LIST_TEXT)
-            elif cmd == "!dance":
+            elif cmd == "@dance":
                 await self._dance(args, sender_uid)
-            elif cmd == "!em":
+            elif cmd == "@em":
                 await self._start_em(args, sender_uid)
             elif cmd == "@leave":
                 await self.say(M.t("bye"))
@@ -662,7 +653,6 @@ class SquadBot:
             log.warning("command error [%s]: %s", message[:20], e)
             await self.say(M.t("error_generic"))
 
-    # ── موسيقى ──
     async def _play_query(self, query):
         loop = asyncio.get_running_loop()
         await self.say(M.t("searching", query=query[:40]))
@@ -701,8 +691,14 @@ class SquadBot:
     async def _show_search_page(self):
         i = self._search_page
         r = self._search_results[i]
-        await self.say(M.t("search_page", i=i + 1, n=len(self._search_results), title=r["title"][:55],
-                           channel=r.get("channel", "")[:30], duration=_fmt(r.get("duration"))))
+        await self.say(M.t(
+            "search_page",
+            i=i + 1,
+            n=len(self._search_results),
+            title=r["title"][:55],
+            channel=r.get("channel", "")[:30],
+            duration=_fmt(r.get("duration")),
+        ))
 
     async def _stop(self):
         v = self.voice
@@ -717,8 +713,12 @@ class SquadBot:
                 if t and not t.done():
                     t.cancel()
             v._stopped_frame = v._track_current_frame
-            await self.say(M.t("stopped", pos=_fmt(v._stopped_frame * 0.02),
-                               total=_fmt(v._track_total_frames * 0.02), title=v._track_title))
+            await self.say(M.t(
+                "stopped",
+                pos=_fmt(v._stopped_frame * 0.02),
+                total=_fmt(v._track_total_frames * 0.02),
+                title=v._track_title,
+            ))
         elif not (self._em_task and not self._em_task.done()):
             await self.say(M.t("nothing_playing"))
 
@@ -726,9 +726,10 @@ class SquadBot:
         v = self.voice
         if v._current_ogg and v._voice_ip:
             await self.say(M.t("resumed", title=v._track_title))
-            v._udp_task = asyncio.create_task(
-                v._voice_udp_loop(v._voice_ip, v._voice_port, ogg_data=v._current_ogg,
-                                  start_frame=getattr(v, "_stopped_frame", 0)))
+            v._udp_task = asyncio.create_task(v._voice_udp_loop(
+                v._voice_ip, v._voice_port, ogg_data=v._current_ogg,
+                start_frame=getattr(v, "_stopped_frame", 0),
+            ))
             if v._progress_task and not v._progress_task.done():
                 v._progress_task.cancel()
             v._progress_task = asyncio.create_task(v._auto_progress_loop())
@@ -740,16 +741,16 @@ class SquadBot:
         if v._track_title and v._track_total_frames > 0:
             frac = min(v._track_current_frame / v._track_total_frames, 1.0)
             filled = int(18 * frac)
-            bar = "[00CED1]" + "▓" * filled + "[555555]" + "░" * (18 - filled)
+            bar = "[00FFFF]" + "▓" * filled + "[FFFFFF]" + "░" * (18 - filled)
             playing = v._udp_task and not v._udp_task.done()
             await self.say(
-                f"{'[00FF7F]▶' if playing else '[FF0000]⏸'} [FF69B4]{v._track_title[:40]}\n"
+                f"{'[00FF7F]▶' if playing else '[FF0000]⏸'} [FFD700]{v._track_title[:40]}\n"
                 f"{bar}\n[FFFFFF]{_fmt(v._track_current_frame * 0.02)} / {_fmt(v._track_total_frames * 0.02)}"
-                f"  [FFD700]Vol:{v._volume}%")
+                f"  [00FFFF]Vol:{v._volume}% | @jmt8f"
+            )
         else:
             await self.say(M.t("no_music"))
 
-    # ── رقص ──
     def _resolve_emote(self, token):
         t = token.lower()
         if t in EVO_MAP:
@@ -802,14 +803,11 @@ class SquadBot:
         except Exception as e:
             log.warning("em loop: %s", e)
 
-    # ───────────── الإغلاق ─────────────
-    # ── فرق ورقصات بدون صوت (نفس أوامر RA7) ──
     async def _send_online(self, pkt):
         self.online_w.write(pkt)
         await self.online_w.drain()
 
     async def make_team(self, size, target_uid):
-        """ينشئ فريق (3/5/6) ويدعو اللاعب ثم يطلع منه، ويرجع البوت متاح"""
         key, iv, region = self.key, self.iv, self.region
         try:
             if size != 3:
@@ -823,15 +821,14 @@ class SquadBot:
             await asyncio.sleep(3.5)
             await self._send_online(await ExiT(None, key, iv))
             self._reset_team()
-            return True, f"تم إرسال دعوة فريق {size} لاعبين إلى {target_uid}"
+            return True, f"تم إرسال دعوة فريق {size} لاعبين إلى {target_uid} | @jmt8f"
         except Exception as e:
             log.warning("make_team failed: %s", e)
             return False, f"خطأ: {e}"
 
     async def _join_team_code(self, team_code, attempts=3, wait=6.0):
-        """يدخل فريق بالكود ويتأكد من الدخول (يعيد المحاولة). يرجع True/False"""
         for i in range(attempts):
-            self._reset_team()          # نمسح حالة الفريق القديم عشان نلتقط تأكيد الدخول الجديد
+            self._reset_team()
             await self._send_online(await JoinSq_original(str(team_code), self.key, self.iv))
             try:
                 await asyncio.wait_for(self._joined.wait(), wait)
@@ -846,7 +843,6 @@ class SquadBot:
         return False
 
     async def dance_uids(self, team_code, uids, number, evo=False):
-        """يدخل فريق بالكود ويرسل رقصة محددة (برقمها) للاعبين المحددين ثم يطلع"""
         evo_map, single_map = _load_emote_maps()
         number = str(number)
         if evo:
@@ -874,13 +870,12 @@ class SquadBot:
             await self._send_online(await ExiT(None, key, iv))
             self._reset_team()
             kind = "إيفو " if evo else ""
-            return True, f"تم إرسال رقصة {kind}{number} إلى {sc} لاعب في الفريق {team_code}"
+            return True, f"تم إرسال رقصة {kind}{number} إلى {sc} لاعب في الفريق {team_code} | @jmt8f"
         except Exception as e:
             log.warning("dance_uids failed: %s", e)
             return False, f"خطأ: {e}"
 
     async def evos_loop(self, team_code, uid, delay=4.0, on_round=None):
-        """يدخل الفريق ويرقّص اللاعب بكل الرقصات ويكررها بدون توقف لين يتلغي (task.cancel) أو ينقطع البوت"""
         evo_map, single_map = _load_emote_maps()
         ids, seen = [], set()
         singles = sorted(single_map, key=lambda x: int(x) if x.isdigit() else 0)
