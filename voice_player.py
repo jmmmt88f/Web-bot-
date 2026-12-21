@@ -175,10 +175,8 @@ def _ytdlp_base(raw_path, ffmpeg_path):
         *_yt_dlp_command(),
         "-f", "bestaudio/best",
         "--no-mtime",
-        "--no-simulate",
         "--ffmpeg-location", ffmpeg_path,
         "-o", raw_path + ".%(ext)s",
-        "--print", "after_move:filepath",
         "--no-playlist", "--no-warnings",
         "--socket-timeout", "15", "--retries", "2",
     ]
@@ -215,31 +213,28 @@ def _run_once(cmd, label, timeout=90):
         return False, "timeout"
     except Exception as e:
         return False, str(e)
-    output = "\n".join(x for x in (r.stdout or "", r.stderr or "") if x).strip()
     if r.returncode == 0:
-        HELLXlog("YTDLP", f"{label}: OK output={output[-500:]}")
-        return True, output
-    err = output
-    HELLXlog("YTDLP", f"{label}: exit={r.returncode} {err[-500:]}")
+        HELLXlog("YTDLP", f"{label}: OK")
+        return True, ""
+    err = (r.stderr or r.stdout or "").strip()
+    HELLXlog("YTDLP", f"{label}: exit={r.returncode} {err[-400:]}")
     return False, err
 
 
 def _find_output(raw_path):
-    """اعثر على الملف الناتج حتى لو كان صغيراً أو بلا امتداد."""
+    """أكبر ملف صوتي كامل نزّله yt-dlp (يتجاهل .part وملفات التعريف). None إذا ما فيه."""
     import glob as _glob
-    candidates = [raw_path] + _glob.glob(raw_path + ".*")
     best, size = None, 0
-    ignored = (".part", ".ytdl", ".temp", ".json", ".txt", ".vtt", ".jpg", ".png", ".webp")
-    for f in candidates:
-        if f.endswith(ignored) or not os.path.isfile(f):
+    for f in _glob.glob(raw_path + ".*"):
+        if f.endswith((".part", ".ytdl", ".temp", ".json", ".txt", ".vtt", ".jpg", ".png", ".webp")):
             continue
         try:
             sz = os.path.getsize(f)
         except OSError:
             continue
-        if sz > size:
+        if sz > 2048 and sz > size:
             best, size = f, sz
-    return best if size > 0 else None
+    return best
 
 
 def _short_err(errs):
@@ -261,23 +256,12 @@ def _download_audio(target, raw_path, ffmpeg_path, title_hint=""):
 
     def attempt(extra, label):
         _cleanup_partial(raw_path)
-        ok, output = _run_once(base + extra, label)
+        ok, err = _run_once(base + extra, label)
+        if ok and _find_output(raw_path):
+            return True, ""
         if ok:
-            # yt-dlp prints the final path after post-processing; trust it only
-            # when it points to a real file, then fall back to the output template.
-            for line in reversed((output or "").splitlines()):
-                candidate = line.strip().strip('"').strip("'")
-                if candidate and os.path.isfile(candidate) and os.path.getsize(candidate) > 0:
-                    HELLXlog("YTDLP", f"{label}: output file={candidate} size={os.path.getsize(candidate)}")
-                    return True, ""
-            found = _find_output(raw_path)
-            if found:
-                HELLXlog("YTDLP", f"{label}: detected file={found} size={os.path.getsize(found)}")
-                return True, ""
-            err = "ERROR: yt-dlp returned success but no output file was found; " + (output or "no path reported")[-350:]
+            err = "ERROR: yt-dlp finished but wrote no audio file"
             HELLXlog("YTDLP", f"{label}: {err}")
-        else:
-            err = output
         _cleanup_partial(raw_path)
         errs.append(err)
         return False, err
