@@ -169,8 +169,8 @@ def _yt_title(url):
 def _ytdlp_base(raw_path, ffmpeg_path):
     cmd = [
         *_yt_dlp_command(),
-        "-x", "--audio-format", "wav", "--audio-quality", "0",
         "-f", "bestaudio/best",
+        "--no-mtime",
         "--ffmpeg-location", ffmpeg_path,
         "-o", raw_path + ".%(ext)s",
         "--no-playlist", "--no-warnings",
@@ -214,18 +214,58 @@ def _run_once(cmd, label, timeout=90):
     return False, err
 
 
+def _find_output(raw_path):
+    """أكبر ملف صوتي كامل نزّله yt-dlp (يتجاهل .part وملفات التعريف). None إذا ما فيه."""
+    import glob as _glob
+    best, size = None, 0
+    for f in _glob.glob(raw_path + ".*"):
+        if f.endswith((".part", ".ytdl", ".temp", ".json", ".txt", ".vtt", ".jpg", ".png", ".webp")):
+            continue
+        try:
+            sz = os.path.getsize(f)
+        except OSError:
+            continue
+        if sz > 2048 and sz > size:
+            best, size = f, sz
+    return best
+
+
+def _short_err(errs):
+    for e in reversed(errs):
+        for line in reversed((e or "").splitlines()):
+            line = line.strip()
+            if line.startswith("ERROR:"):
+                return line[6:].strip()[:70]
+        if e:
+            return e.strip().splitlines()[-1][:70]
+    return ""
+
+
 def _download_audio(target, raw_path, ffmpeg_path, title_hint=""):
-    """ينزّل الصوت إلى raw_path.* ويرجع اسم المصدر الناجح. يرفع RuntimeError إذا فشلت كل المصادر."""
+    """ينزّل الصوت إلى raw_path.* ويرجع اسم المصدر الناجح. يتأكد أن الملف موجود فعلاً قبل ما يعتبرها نجحت."""
     mode = os.environ.get("MUSIC_SOURCE", "auto").strip().lower()
     base = _ytdlp_base(raw_path, ffmpeg_path)
+    errs = []
+
+    def attempt(extra, label):
+        _cleanup_partial(raw_path)
+        ok, err = _run_once(base + extra, label)
+        if ok and _find_output(raw_path):
+            return True, ""
+        if ok:
+            err = "ERROR: yt-dlp finished but wrote no audio file"
+            HELLXlog("YTDLP", f"{label}: {err}")
+        _cleanup_partial(raw_path)
+        errs.append(err)
+        return False, err
+
     if _is_youtube(target):
         if mode in ("auto", "youtube"):
             blocked = 0
             for clients in _YT_CLIENT_SETS:
-                ok, err = _run_once(base + ["--extractor-args", f"youtube:player_client={clients}", target], f"youtube[{clients}]")
+                ok, err = attempt(["--extractor-args", f"youtube:player_client={clients}", target], f"youtube[{clients}]")
                 if ok:
                     return "YouTube"
-                _cleanup_partial(raw_path)
                 low = err.lower()
                 if any(m in low for m in _UNAVAILABLE):
                     break                                   # الفيديو نفسه غير متاح: ما فيه فايدة من عميل ثاني
@@ -234,10 +274,9 @@ def _download_audio(target, raw_path, ffmpeg_path, title_hint=""):
                     if blocked >= 2:
                         break                               # يوتيوب حاظر السيرفر: ننتقل للبديل مباشرة
     else:
-        ok, err = _run_once(base + [target], "link")
+        ok, err = attempt([target], "link")
         if ok:
             return "link"
-        _cleanup_partial(raw_path)
 
     if mode in ("auto", "soundcloud"):
         q = (title_hint or "").strip()
@@ -248,11 +287,11 @@ def _download_audio(target, raw_path, ffmpeg_path, title_hint=""):
             if t and t not in terms:
                 terms.append(t)
         for term in terms:
-            ok, err = _run_once(base + [f"scsearch1:{term}"], "soundcloud")
+            ok, err = attempt([f"scsearch1:{term}"], "soundcloud")
             if ok:
                 return "SoundCloud"
-            _cleanup_partial(raw_path)
-    raise RuntimeError("تعذر تحميل الأغنية، جرّب اسماً آخر أو رابط SoundCloud")
+    why = _short_err(errs)
+    raise RuntimeError("تعذر التحميل" + (f": {why}" if why else "") + " — جرّب اسماً آخر أو رابط SoundCloud")
 
 
 def _ffmpeg_executable():
@@ -704,17 +743,19 @@ class VoicePlayer:
             raw_path = _tmp.mktemp()
             ffmpeg_path = _ffmpeg_executable()
             src_holder["src"] = _download_audio(url, raw_path, ffmpeg_path, self._track_title)
-            matches = _glob.glob(raw_path + ".*")
-            if not matches:
-                raise Exception("yt-dlp produced no output file")
-            raw_file = matches[0]
-            subprocess.run([
-                _ffmpeg_executable(), "-loglevel", "quiet", "-y",
+            raw_file = _find_output(raw_path)
+            if not raw_file:
+                raise Exception("ما نزل أي ملف صوت")
+            r = subprocess.run([
+                _ffmpeg_executable(), "-loglevel", "error", "-y",
                 "-i", raw_file,
                 "-ar", "16000", "-ac", "1",
                 "-af", f"volume={volume_val},loudnorm=I=-16:TP=-1.5:LRA=11",
                 wav_path,
-            ], check=True)
+            ], capture_output=True, text=True)
+            if r.returncode != 0 or not os.path.exists(wav_path):
+                HELLXlog("FFMPEG", (r.stderr or "")[-300:])
+                raise Exception("فشل تحويل الصوت (ffmpeg)")
             try:
                 os.unlink(raw_file)
             except Exception:

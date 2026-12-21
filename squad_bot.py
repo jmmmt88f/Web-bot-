@@ -10,6 +10,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import struct
 import time
 
@@ -203,6 +204,31 @@ def load_all_emote_ids():
         except Exception as e:
             log.warning("تعذر قراءة %s: %s", name, e)
     return ids
+
+
+# الخط داخل اللعبة ما يعرض الإيموجي (يطلع مربعات) والرسائل الطويلة جداً ما توصل: ننظّف ونقسّم
+_EMOJI_RE = re.compile("[\U0001F000-\U0001FFFF\u2600-\u27BF\u2B00-\u2BFF\u23E9-\u23FF\uFE0F\u200d]")
+CHAT_CHUNK_BYTES = int(os.environ.get("CHAT_CHUNK_BYTES", "200"))
+
+
+def _clean_chat_text(msg):
+    return re.sub(r"[ \t]{2,}", " ", _EMOJI_RE.sub("", str(msg))).replace(" \n", "\n").strip()
+
+
+def _chunk_chat(msg, limit=None):
+    limit = limit or CHAT_CHUNK_BYTES
+    chunks, cur = [], ""
+    for line in str(msg).split("\n"):
+        cand = (cur + "\n" + line) if cur else line
+        if cur and len(cand.encode("utf-8")) > limit:
+            chunks.append(cur)
+            cur = line
+        else:
+            cur = cand
+    if cur:
+        chunks.append(cur)
+    return [c for c in chunks if c.strip()]
+
 
 
 class SquadBot:
@@ -638,11 +664,15 @@ class SquadBot:
             return False
         try:
             owner = self.owner_uid or self.uid
-            pkt = await HELLXbuild_chat_message(
-                self.uid, owner, message, int(time.time()), self.key, self.iv, name=self.name
-            )
-            self.chat_w.write(pkt)
-            await self.chat_w.drain()
+            parts = _chunk_chat(_clean_chat_text(message))
+            for n, part in enumerate(parts):
+                pkt = await HELLXbuild_chat_message(
+                    self.uid, owner, part, int(time.time()), self.key, self.iv, name=self.name
+                )
+                self.chat_w.write(pkt)
+                await self.chat_w.drain()
+                if n + 1 < len(parts):
+                    await asyncio.sleep(0.45)
             return True
         except Exception as e:
             log.warning("send failed: %s", e)
