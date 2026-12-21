@@ -119,33 +119,73 @@ def _fmt(sec):
     return f"{sec // 60}:{sec % 60:02d}"
 
 
+def _yt_oembed(url):
+    """عنوان فيديو يوتيوب بدون كوكيز ولا yt-dlp (oEmbed). يرجع (title, author) أو None"""
+    import urllib.request, urllib.parse
+    try:
+        q = urllib.parse.quote(url, safe="")
+        with urllib.request.urlopen(f"https://www.youtube.com/oembed?url={q}&format=json", timeout=8) as r:
+            d = json.loads(r.read().decode("utf-8", "ignore"))
+        return d.get("title") or "", d.get("author_name") or ""
+    except Exception:
+        return None
+
+
 def _ytdl_search(query, n=1):
+    """يرجع [{title,url,channel,duration,source}] — يوتيوب أولاً ثم SoundCloud (بدون كوكيز)"""
     import yt_dlp
-    opts = {
-        "quiet": True,
-        "skip_download": True,
-        "extract_flat": True,
-        "noplaylist": True,
-        "extractor_args": {"youtube": {"player_client": ["android", "ios", "web"]}},
-    }
-    with yt_dlp.YoutubeDL(opts) as ydl:
-        if query.startswith(("http://", "https://")):
-            info = ydl.extract_info(query, download=False)
-            return [{
-                "title": info.get("title") or query,
-                "url": info.get("webpage_url") or query,
-                "channel": info.get("uploader") or info.get("channel") or "",
-                "duration": int(info.get("duration") or 0),
-            }]
-        info = ydl.extract_info(f"ytsearch{n}:{query}", download=False)
+    mode = os.environ.get("MUSIC_SOURCE", "auto").strip().lower()   # auto | youtube | soundcloud
+    base = {"quiet": True, "no_warnings": True, "skip_download": True, "extract_flat": True,
+            "noplaylist": True, "socket_timeout": 15}
+
+    def run(expr, extra=None):
+        opts = dict(base)
+        opts.update(extra or {})
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            return ydl.extract_info(expr, download=False)
+
+    def norm(entries, source):
+        out = []
+        for e in entries or []:
+            if not e:
+                continue
+            url = e.get("webpage_url") or e.get("url") or (
+                f"https://www.youtube.com/watch?v={e.get('id')}" if source == "youtube" and e.get("id") else "")
+            if not url:
+                continue
+            out.append({"title": e.get("title") or "?", "url": url,
+                        "channel": e.get("uploader") or e.get("channel") or "",
+                        "duration": int(e.get("duration") or 0), "source": source})
+        return out
+
+    if query.startswith(("http://", "https://")):
+        if "youtube.com" in query or "youtu.be" in query:
+            t = _yt_oembed(query)
+            if t and t[0]:
+                return [{"title": t[0], "url": query, "channel": t[1], "duration": 0, "source": "youtube"}]
+        try:
+            info = run(query)
+            return [{"title": info.get("title") or query, "url": info.get("webpage_url") or query,
+                     "channel": info.get("uploader") or info.get("channel") or "",
+                     "duration": int(info.get("duration") or 0), "source": "link"}]
+        except Exception as e:
+            log.warning("link info failed: %s", str(e)[:150])
+            return [{"title": query[:60], "url": query, "channel": "", "duration": 0, "source": "link"}]
+
     out = []
-    for e in info.get("entries") or []:
-        out.append({
-            "title": e.get("title") or "?",
-            "url": e.get("url") or f"https://www.youtube.com/watch?v={e.get('id')}",
-            "channel": e.get("uploader") or e.get("channel") or "",
-            "duration": int(e.get("duration") or 0),
-        })
+    if mode in ("auto", "youtube"):
+        try:
+            info = run(f"ytsearch{n}:{query}",
+                       {"extractor_args": {"youtube": {"player_client": ["tv", "android_vr", "web_safari"]}}})
+            out = norm(info.get("entries"), "youtube")
+        except Exception as e:
+            log.warning("youtube search failed: %s", str(e)[:150])
+    if not out and mode in ("auto", "soundcloud"):
+        try:
+            info = run(f"scsearch{n}:{query}")
+            out = norm(info.get("entries"), "soundcloud")
+        except Exception as e:
+            log.warning("soundcloud search failed: %s", str(e)[:150])
     return out
 
 
@@ -214,15 +254,8 @@ class SquadBot:
 
     async def connect(self):
         r = self.login
-        self.chat_r, self.chat_w = await asyncio.wait_for(
-            asyncio.open_connection(r["chat_ip"], int(r["chat_port"])), 10)
-        self.chat_w.write(bytes.fromhex(
-            HELLXbuild_auth_startup(self.uid, self.token, self.ts, self.key, self.iv)))
-        await self.chat_w.drain()
-        self._chat_read_task = self._spawn(self._chat_read_loop())
-        self._chat_keep_task = self._spawn(self._keepalive(self.chat_w))
-        self._chat_ts = time.time()
-        await asyncio.sleep(1)
+        if not await self._open_chat():
+            raise ConnectionError("chat connection rejected by server")
 
         auth, _ = build_ob55_online_auth(self.uid, self.token, self.ts, self.key, self.iv)
         self.online_r, self.online_w = await asyncio.wait_for(
@@ -252,26 +285,82 @@ class SquadBot:
         except asyncio.CancelledError:
             pass
 
-    async def _reconnect_chat(self):
+    async def _open_chat(self):
+        """يفتح اتصال الشات. يجرّب صيغة المصادقة الأصلية ثم البديلة، ويعتمد الأولى اللي ما يقفل السيرفر اتصالها.
+        تقدر تفرض صيغة بالمتغير CHAT_STARTUP=orig أو alt."""
         r = self.login
-        for t in (self._chat_read_task, self._chat_keep_task):
-            if t and not t.done():
-                t.cancel()
+        forced = os.environ.get("CHAT_STARTUP", "").strip().lower()
+        variants = [forced] if forced in ("orig", "alt") else ["orig", "alt"]
+        self._chat_opening = True
         try:
-            self.chat_w.close()
-        except Exception:
-            pass
-        self.chat_r, self.chat_w = await asyncio.wait_for(
-            asyncio.open_connection(r["chat_ip"], int(r["chat_port"])), 10)
-        self._chat_buf = bytearray()
-        self.chat_w.write(bytes.fromhex(
-            HELLXbuild_auth_startup(self.uid, self.token, self.ts, self.key, self.iv)))
-        await self.chat_w.drain()
-        self._chat_read_task = self._spawn(self._chat_read_loop())
-        self._chat_keep_task = self._spawn(self._keepalive(self.chat_w))
-        self._chat_ts = time.time()
-        await asyncio.sleep(1)
-        log.info("chat reconnected")
+            return await self._open_chat_variants(r, variants)
+        finally:
+            self._chat_opening = False
+
+    async def _open_chat_variants(self, r, variants):
+        for v in variants:
+            for t in (getattr(self, "_chat_read_task", None), getattr(self, "_chat_keep_task", None)):
+                if t and not t.done():
+                    t.cancel()
+            try:
+                if getattr(self, "chat_w", None):
+                    self.chat_w.close()
+            except Exception:
+                pass
+            try:
+                self.chat_r, self.chat_w = await asyncio.wait_for(
+                    asyncio.open_connection(r["chat_ip"], int(r["chat_port"])), 10)
+            except Exception as e:
+                log.warning("CHAT_CONNECT failed (%s): %s", v, e)
+                continue
+            self._chat_buf = bytearray()
+            self._chat_eof = False
+            self._chat_rx = 0
+            self.chat_w.write(bytes.fromhex(
+                HELLXbuild_auth_startup(self.uid, self.token, self.ts, self.key, self.iv, variant=v)))
+            await self.chat_w.drain()
+            self._chat_read_task = self._spawn(self._chat_read_loop())
+            self._chat_keep_task = self._spawn(self._keepalive(self.chat_w))
+            self._chat_ts = time.time()
+            await asyncio.sleep(2.5)
+            if self._chat_eof or self.chat_w.is_closing():
+                log.warning("CHAT_STARTUP variant=%s REJECTED (server closed the socket)", v)
+                continue
+            self._chat_variant = v
+            log.info("CHAT_STARTUP variant=%s accepted (rx_frames=%s)", v, self._chat_rx)
+            return True
+        return False
+
+    async def _reconnect_chat(self):
+        ok = await self._open_chat()
+        log.info("chat reconnected ok=%s", ok)
+        return ok
+
+    async def _send_chat_auth(self):
+        """ينضم لغرفة شات الفريق: المفتاح هو UID قائد الفريق (owner) مو UID البوت"""
+        owner = self.owner_uid or self.uid
+        try:
+            self.chat_w.write(HELLXbuild_chat_auth(owner, str(self.chat_region_id), self.key, self.iv))
+            await self.chat_w.drain()
+            log.info("CHAT_AUTH sent owner=%s region_id=%s", owner, self.chat_region_id)
+            return True
+        except Exception as e:
+            log.warning("chat auth failed: %s", e)
+            return False
+
+    async def _chat_recover(self):
+        """الشات انقطع (السيرفر أغلقه): نعيد الاتصال وننضم لغرفة الفريق من جديد"""
+        if getattr(self, "_chat_recovering", False) or self.closed:
+            return
+        self._chat_recovering = True
+        try:
+            await asyncio.sleep(1)
+            if await self._reconnect_chat() and self.in_team:
+                await self._send_chat_auth()
+        except Exception as e:
+            log.warning("chat recover failed: %s", e)
+        finally:
+            self._chat_recovering = False
 
     async def join(self, team_code, timeout=12):
         self._joined.clear()
@@ -314,11 +403,7 @@ class SquadBot:
                 await self._reconnect_chat()
             except Exception as e:
                 log.warning("chat reconnect failed: %s", e)
-        try:
-            self.chat_w.write(HELLXbuild_chat_auth(self.uid, str(self.chat_region_id), self.key, self.iv))
-            await self.chat_w.drain()
-        except Exception as e:
-            log.warning("chat auth failed: %s", e)
+        await self._send_chat_auth()
         if self.quiet:
             return
         if self.voice:
@@ -384,6 +469,9 @@ class SquadBot:
                 data = await self.chat_r.read(16384)
                 if not data:
                     break
+                self._chat_rx = getattr(self, "_chat_rx", 0) + 1
+                if self._chat_rx <= 5:
+                    log.info("CHAT_RAW #%s len=%s head=%s", self._chat_rx, len(data), data[:12].hex())
                 if data.hex().startswith("120000"):
                     asyncio.create_task(self._on_whisper(data))
                 self._chat_buf.extend(data)
@@ -392,6 +480,11 @@ class SquadBot:
             return
         except Exception as e:
             log.warning("chat loop: %s", e)
+        self._chat_eof = True
+        if (not self.closed and not getattr(self, "_chat_opening", False)
+                and asyncio.current_task() is getattr(self, "_chat_read_task", None)):
+            log.warning("CHAT_SOCKET_CLOSED by server -> reconnecting")
+            asyncio.create_task(self._chat_recover())
 
     @staticmethod
     async def _drain_frames(buf, handler):

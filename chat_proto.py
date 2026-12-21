@@ -5,8 +5,8 @@ from encrypt import HELLXenc_packet
 from proto import HELLXcreate_proto, HELLXgenerate_packet
 
 
-def HELLXbuild_auth_startup(uid, token, timestamp, key, iv):
-    """مصادقة اتصال الشات بصيغة OB56 (hex)"""
+def _startup_alt(uid, token, timestamp, key, iv):
+    """صيغة بديلة (بايت أول عشوائي) — جُرّبت في إصلاحات OB56"""
     from Crypto.Cipher import AES
     from Crypto.Util.Padding import pad
     enc = AES.new(key, AES.MODE_CBC, iv).encrypt(pad(token.encode(), 16)).hex()
@@ -14,6 +14,24 @@ def HELLXbuild_auth_startup(uid, token, timestamp, key, iv):
         f"{random.randint(101, 149):02x}15{int(uid):016x}{int(timestamp):08x}"
         f"{len(enc) // 2:08x}{enc}"
     )
+
+
+def _startup_orig(uid, token, timestamp, key, iv):
+    """الصيغة الأصلية (0115) اللي اشتغلت مع بوت VOICE_CHAT_REMAKED"""
+    from Crypto.Cipher import AES
+    from Crypto.Util.Padding import pad
+    enc = AES.new(key, AES.MODE_CBC, iv).encrypt(pad(token.encode(), 16)).hex()
+    return (
+        f"0115{int(uid):016x}{int(timestamp):08x}"
+        f"{len(enc) // 2:08x}{enc}"
+    )
+
+
+def HELLXbuild_auth_startup(uid, token, timestamp, key, iv, variant="orig"):
+    """مصادقة اتصال الشات (hex). variant: orig | alt"""
+    if variant == "alt":
+        return _startup_alt(uid, token, timestamp, key, iv)
+    return _startup_orig(uid, token, timestamp, key, iv)
 
 
 def HELLXbuild_chat_auth(uid: int, region_id, key, iv) -> bytes:

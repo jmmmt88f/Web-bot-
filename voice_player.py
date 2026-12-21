@@ -136,15 +136,45 @@ def _yt_dlp_command():
     return [sys.executable, "-m", "yt_dlp"]
 
 
-def _run_ytdlp(url, raw_path, ffmpeg_path):
-    """ينزّل الصوت بـ yt-dlp بدون كوكيز مع player_client=android,ios,web"""
+# ───────────── تنزيل الصوت بدون كوكيز ─────────────
+# 1) يوتيوب بعدة عملاء (tv / android_vr / web_safari / mweb) — كلها بدون تسجيل دخول
+# 2) إذا يوتيوب حظر السيرفر (Sign in to confirm you're not a bot) ننتقل تلقائياً لـ SoundCloud بنفس عنوان الأغنية
+# المتغيرات: MUSIC_SOURCE=auto|youtube|soundcloud   YT_PROXY=http://...   (اختياري)
+_YT_CLIENT_SETS = ("tv,android_vr", "web_safari", "mweb")
+_UNAVAILABLE = ("private video", "video unavailable", "has been removed", "copyright", "members-only", "age-restricted")
+_BOT_CHECK = ("sign in to confirm", "not a bot", "use --cookies", "po token", "http error 403")
+
+
+def _is_youtube(u):
+    return bool(re.search(r"(youtube\.com|youtu\.be)", u or "", re.I))
+
+
+def _clean_title(t):
+    t = re.sub(r"[\(\[][^\)\]]*(official|video|audio|lyric|lyrics|mv|hd|4k|clip|visuali[sz]er)[^\)\]]*[\)\]]", "", t or "", flags=re.I)
+    return re.sub(r"\s+", " ", t).strip(" -|·")
+
+
+def _yt_title(url):
+    import json as _json
+    import urllib.parse
+    import urllib.request
+    try:
+        q = urllib.parse.quote(url, safe="")
+        with urllib.request.urlopen(f"https://www.youtube.com/oembed?url={q}&format=json", timeout=8) as r:
+            return (_json.loads(r.read().decode("utf-8", "ignore")).get("title") or "").strip()
+    except Exception:
+        return ""
+
+
+def _ytdlp_base(raw_path, ffmpeg_path):
     cmd = [
         *_yt_dlp_command(),
         "-x", "--audio-format", "wav", "--audio-quality", "0",
-        "--extractor-args", "youtube:player_client=android,ios,web",
+        "-f", "bestaudio/best",
         "--ffmpeg-location", ffmpeg_path,
         "-o", raw_path + ".%(ext)s",
-        "--no-playlist",
+        "--no-playlist", "--no-warnings",
+        "--socket-timeout", "15", "--retries", "2",
     ]
     proxy = os.environ.get("YT_PROXY")
     if proxy:
@@ -156,18 +186,73 @@ def _run_ytdlp(url, raw_path, ffmpeg_path):
             p = cand if os.path.exists(cand) else None
         if p:
             cmd += ["--js-runtimes", f"{rt}:{p}"]
-    cmd.append(url)
-    r = subprocess.run(cmd, capture_output=True, text=True)
-    if r.returncode != 0:
-        err = (r.stderr or r.stdout or "").strip()
-        HELLXlog("YTDLP", f"exit={r.returncode} stderr={err[-1200:]}")
-        low = err.lower()
-        if "javascript runtime" in low or "js runtime" in low:
-            raise RuntimeError("يوتيوب يحتاج JS runtime (node/deno)")
-        if "private" in low or "unavailable" in low:
-            raise RuntimeError("الفيديو غير متاح")
-        last = err.splitlines()[-1] if err else "unknown error"
-        raise RuntimeError(last[-70:])
+    return cmd
+
+
+def _cleanup_partial(raw_path):
+    import glob as _glob
+    for f in _glob.glob(raw_path + ".*"):
+        try:
+            os.unlink(f)
+        except Exception:
+            pass
+
+
+def _run_once(cmd, label, timeout=90):
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        HELLXlog("YTDLP", f"{label}: timeout")
+        return False, "timeout"
+    except Exception as e:
+        return False, str(e)
+    if r.returncode == 0:
+        HELLXlog("YTDLP", f"{label}: OK")
+        return True, ""
+    err = (r.stderr or r.stdout or "").strip()
+    HELLXlog("YTDLP", f"{label}: exit={r.returncode} {err[-400:]}")
+    return False, err
+
+
+def _download_audio(target, raw_path, ffmpeg_path, title_hint=""):
+    """ينزّل الصوت إلى raw_path.* ويرجع اسم المصدر الناجح. يرفع RuntimeError إذا فشلت كل المصادر."""
+    mode = os.environ.get("MUSIC_SOURCE", "auto").strip().lower()
+    base = _ytdlp_base(raw_path, ffmpeg_path)
+    if _is_youtube(target):
+        if mode in ("auto", "youtube"):
+            blocked = 0
+            for clients in _YT_CLIENT_SETS:
+                ok, err = _run_once(base + ["--extractor-args", f"youtube:player_client={clients}", target], f"youtube[{clients}]")
+                if ok:
+                    return "YouTube"
+                _cleanup_partial(raw_path)
+                low = err.lower()
+                if any(m in low for m in _UNAVAILABLE):
+                    break                                   # الفيديو نفسه غير متاح: ما فيه فايدة من عميل ثاني
+                if any(m in low for m in _BOT_CHECK):
+                    blocked += 1
+                    if blocked >= 2:
+                        break                               # يوتيوب حاظر السيرفر: ننتقل للبديل مباشرة
+    else:
+        ok, err = _run_once(base + [target], "link")
+        if ok:
+            return "link"
+        _cleanup_partial(raw_path)
+
+    if mode in ("auto", "soundcloud"):
+        q = (title_hint or "").strip()
+        if not q and _is_youtube(target):
+            q = _yt_title(target)
+        terms = []
+        for t in (_clean_title(q), q):
+            if t and t not in terms:
+                terms.append(t)
+        for term in terms:
+            ok, err = _run_once(base + [f"scsearch1:{term}"], "soundcloud")
+            if ok:
+                return "SoundCloud"
+            _cleanup_partial(raw_path)
+    raise RuntimeError("تعذر تحميل الأغنية، جرّب اسماً آخر أو رابط SoundCloud")
 
 
 def _ffmpeg_executable():
@@ -612,12 +697,13 @@ class VoicePlayer:
         wav_path = _tmp.mktemp(suffix='.wav')
         ogg_path = _tmp.mktemp(suffix='.opus')
         volume_val = self._volume / 100.0
+        src_holder = {}
 
         def _encode():
             import glob as _glob
             raw_path = _tmp.mktemp()
             ffmpeg_path = _ffmpeg_executable()
-            _run_ytdlp(url, raw_path, ffmpeg_path)
+            src_holder["src"] = _download_audio(url, raw_path, ffmpeg_path, self._track_title)
             matches = _glob.glob(raw_path + ".*")
             if not matches:
                 raise Exception("yt-dlp produced no output file")
@@ -659,6 +745,7 @@ class VoicePlayer:
             f"[00FF7F]▶ يشتغل الآن  [00FFFF]| @jmt8f\n"
             f"[FFD700]{self._track_title[:45]}\n"
             f"[FFFFFF]{self._track_channel[:30]}"
+            + (f"\n[00FFFF]🎧 {src_holder['src']}" if src_holder.get("src") not in (None, "YouTube") else "")
         )
         self._current_ogg = ogg_data
         frames_preview = list(_ogg_opus_frames_bytes(ogg_data))
