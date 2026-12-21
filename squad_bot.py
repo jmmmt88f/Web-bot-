@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
 """
 SquadBot: جلسة بوت داخل اللعبة
-- اتصال الشات والأونلاين (طريقة بوت VOICE_CHAT_REMAKED_OB54 للشات)
-- قراءة أوامر اللاعبين من شات الفريق (! أو / أو @)
+- اتصال الشات والأونلاين
+- قراءة أوامر اللاعبين من شات الفريق (@ أو / أو !)
 - تشغيل الصوت عبر VoicePlayer
-- أوامر الرقص
+- أوامر الرقص والفرق
 """
 import asyncio
 import json
@@ -325,7 +325,7 @@ class SquadBot:
             self.voice.stop()
             self.voice.voice_region_id = None
             self.voice.start(self.voice_region_id)
-        await asyncio.sleep(3)
+        await asyncio.sleep(2.5)
         if not self.chat_w or self.chat_w.is_closing():
             log.error("WELCOME_NOT_SENT: chat writer is unavailable (uid=%s)", self.uid)
             return

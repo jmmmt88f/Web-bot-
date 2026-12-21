@@ -1,11 +1,5 @@
 # -*- coding: utf-8 -*-
-"""RA7 MUSIC — website + personal bot manager.
-
-Flow: the visitor types their game UID and region -> the site generates a fresh guest account,
-logs it in, brings it online and sends ONE friend request to that UID. After the visitor accepts,
-the bot can be controlled from the page (join squad code, play music, stop, leave) and in-game
-(private chat or squad chat, commands start with ! or with the word RA7).
-"""
+"""RA7 MUSIC — website + personal bot manager."""
 import os
 import re
 import time
@@ -25,18 +19,18 @@ log = logging.getLogger("ra7.site")
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 PORT = int(os.environ.get("PORT", "8080"))
-MAX_BOTS = int(os.environ.get("RA7_MAX_BOTS", "20"))              # personal bots online at the same time
-PER_IP_DAILY = int(os.environ.get("RA7_PER_IP_DAILY", "3"))        # generations per visitor IP per 24h
+MAX_BOTS = int(os.environ.get("RA7_MAX_BOTS", "20"))
+PER_IP_DAILY = int(os.environ.get("RA7_PER_IP_DAILY", "3"))
 UID_COOLDOWN = float(os.environ.get("RA7_UID_COOLDOWN_HOURS", "24")) * 3600
-BOT_TTL = float(os.environ.get("RA7_BOT_TTL_HOURS", "6")) * 3600   # a personal bot is closed after this long
+BOT_TTL = float(os.environ.get("RA7_BOT_TTL_HOURS", "6")) * 3600
 LOGIN_GAP = float(os.environ.get("LOGIN_GAP_SECONDS", "3"))
 CONTACT = os.environ.get("RA7_CONTACT", "jmt8f")
 REGIONS = ("BD", "IND", "ID", "ME", "PK", "VN", "TH", "BR", "NA")
 
 STAGES = ["generate", "login", "connect", "join", "ready"]
-jobs = {}                 # token -> dict
-uid_last = {}             # owner uid -> last creation time
-ip_hits = {}              # ip -> [timestamps]
+jobs = {}
+uid_last = {}
+ip_hits = {}
 _gate = None
 _last_login = [0.0]
 _runner = None
@@ -56,7 +50,7 @@ def _lock():
 
 PM_HELP = ("[B][C][00FFFF]RA7 MUSIC\n[FFFFFF]join CODE  - bring me to your squad\n"
            "[FFFFFF]play SONG  - play music (inside a squad)\n[FFFFFF]stop / resume / leave\n"
-           "[FFD700]In squad chat use ! or RA7 : !play song  |  RA7 stop\n[00FF7F]@" + CONTACT)
+           "[FFD700]In squad chat use @ or ! or / : @play song  |  @stop\n[00FF7F]@" + CONTACT)
 
 
 def _make_hook(owner_uid):
@@ -64,10 +58,10 @@ def _make_hook(owner_uid):
 
     async def hook(bot, cmd, args, sender_uid, private):
         if not private:
-            return False                     # squad chat: normal music commands for everyone
+            return False
         s = str(sender_uid or "")
         if s != owner:
-            return True                      # private chat is only for the owner
+            return True
         if cmd in ("help", "h", "start", "ra7"):
             await bot._private_reply(s, PM_HELP)
         elif cmd == "join" and args:
@@ -80,7 +74,7 @@ def _make_hook(owner_uid):
             if not bot.in_team:
                 await bot._private_reply(s, "[B][C][FF9900]Join a squad first:  join CODE")
             else:
-                await bot.handle_command("!" + cmd + (" " + " ".join(args) if args else ""), s)
+                await bot.handle_command("@" + cmd + (" " + " ".join(args) if args else ""), s)
         else:
             return False
         return True
@@ -89,8 +83,6 @@ def _make_hook(owner_uid):
 
 
 def _client_ip(request):
-    # Railway public edge overwrites X-Real-IP on public ingress.
-    # Do not trust arbitrary browser-supplied custom headers.
     candidate = request.headers.get("X-Real-IP", "").strip()
     if candidate:
         import ipaddress
@@ -114,146 +106,214 @@ def _admin(request):
 def _auth_error():
     return _json({"ok": False, "error": "login_required"}, 401)
 
+
 async def h_login_page(request):
     resp = web.FileResponse(os.path.join(BASE, "static", "login.html"))
     if not request.cookies.get("ra7_device"):
         auth.set_device_cookie(resp, secrets.token_urlsafe(32))
     return resp
 
+
 async def h_dashboard_page(request):
     return web.FileResponse(os.path.join(BASE, "static", "dashboard.html"))
+
 
 async def h_admin_page(request):
     return web.FileResponse(os.path.join(BASE, "static", "admin.html"))
 
+
 async def h_request_code(request):
     return _json({"ok": False, "error": "email_verification_disabled"}, 410)
 
+
 async def h_register(request):
-    try: body = await request.json()
-    except Exception: return _json({"ok":False,"error":"bad_request"},400)
+    try:
+        body = await request.json()
+    except Exception:
+        return _json({"ok": False, "error": "bad_request"}, 400)
     raw, tampered = auth.parse_device_cookie(request.cookies.get("ra7_device", ""))
     if tampered:
         fph = auth.fingerprint_hash(request.headers.get("X-RA7-Fingerprint", ""))
         with auth.db() as c:
-            owner = c.execute("SELECT id FROM users WHERE fingerprint_hash=?",(fph,)).fetchone()
-            if owner: c.execute("DELETE FROM sessions WHERE user_id=?",(owner["id"],))
-            c.execute("INSERT OR REPLACE INTO bans VALUES(?,?,?)",(fph,time.time()+7200,"tampered_device_cookie"))
-        resp = _json({"ok":False,"error":"device_cookie_tampered"},403)
+            owner = c.execute("SELECT id FROM users WHERE fingerprint_hash=?", (fph,)).fetchone()
+            if owner:
+                c.execute("DELETE FROM sessions WHERE user_id=?", (owner["id"],))
+            c.execute("INSERT OR REPLACE INTO bans VALUES(?,?,?)", (fph, time.time() + 7200, "tampered_device_cookie"))
+        resp = _json({"ok": False, "error": "device_cookie_tampered"}, 403)
+        resp.del_cookie("ra7_device", path="/")
         return resp
     fresh = raw is None
     raw = raw or secrets.token_urlsafe(32)
-    user, error = await asyncio.to_thread(auth.register,str(body.get("email","")),str(body.get("password","")),str(body.get("code","")),raw,_client_ip(request),request.headers.get("X-RA7-Fingerprint", ""))
+    user, error = await asyncio.to_thread(
+        auth.register,
+        str(body.get("email", "")),
+        str(body.get("password", "")),
+        str(body.get("code", "")),
+        raw,
+        _client_ip(request),
+        request.headers.get("X-RA7-Fingerprint", ""),
+    )
     if not user:
-        auth.log_access(_client_ip(request), request.path, request.method,
-                        'register_blocked', details=error)
-        resp = _json({"ok":False,"error":error},403 if "banned" in error or "duplicate" in error else 400)
-        if fresh: auth.set_device_cookie(resp,raw)
+        auth.log_access(_client_ip(request), request.path, request.method, "register_blocked", details=error)
+        resp = _json({"ok": False, "error": error}, 403 if "banned" in error or "duplicate" in error else 400)
+        if fresh:
+            auth.set_device_cookie(resp, raw)
         return resp
-    auth.log_access(_client_ip(request), request.path, request.method, 'register_success', user["id"])
-    token=auth.new_session(user["id"],"user")
-    resp=_json({"ok":True,"user":user})
-    if fresh: auth.set_device_cookie(resp,raw)
-    auth.set_session_cookie(resp,token)
+    auth.log_access(_client_ip(request), request.path, request.method, "register_success", user["id"])
+    token = auth.new_session(user["id"], "user")
+    resp = _json({"ok": True, "user": user})
+    if fresh:
+        auth.set_device_cookie(resp, raw)
+    auth.set_session_cookie(resp, token)
     return resp
+
 
 async def h_login(request):
-    try: body=await request.json()
-    except Exception: return _json({"ok":False,"error":"bad_request"},400)
-    raw,tampered=auth.parse_device_cookie(request.cookies.get("ra7_device",""))
+    try:
+        body = await request.json()
+    except Exception:
+        return _json({"ok": False, "error": "bad_request"}, 400)
+    raw, tampered = auth.parse_device_cookie(request.cookies.get("ra7_device", ""))
     if tampered:
-        return _json({"ok":False,"error":"device_cookie_tampered"},403)
-    fresh=raw is None; raw=raw or secrets.token_urlsafe(32)
-    user,error=await asyncio.to_thread(auth.login,str(body.get("email","")),str(body.get("password","")),raw,_client_ip(request),request.headers.get("X-RA7-Fingerprint", ""))
-    if not user:
-        auth.log_access(_client_ip(request), request.path, request.method,
-                        'rate_limited' if error == 'rate_limited' else 'login_failed', details=error)
-        resp=_json({"ok":False,"error":error},403 if "banned" in error else 401)
-        if fresh: auth.set_device_cookie(resp,raw)
+        resp = _json({"ok": False, "error": "device_cookie_tampered"}, 403)
+        resp.del_cookie("ra7_device", path="/")
         return resp
-    auth.log_access(_client_ip(request), request.path, request.method, 'login_success', user["id"])
-    token=auth.new_session(user["id"],"user")
-    resp=_json({"ok":True,"user":user})
-    if fresh: auth.set_device_cookie(resp,raw)
-    auth.set_session_cookie(resp,token)
+    fresh = raw is None
+    raw = raw or secrets.token_urlsafe(32)
+    user, error = await asyncio.to_thread(
+        auth.login,
+        str(body.get("email", "")),
+        str(body.get("password", "")),
+        raw,
+        _client_ip(request),
+        request.headers.get("X-RA7-Fingerprint", ""),
+    )
+    if not user:
+        auth.log_access(
+            _client_ip(request),
+            request.path,
+            request.method,
+            "rate_limited" if error == "rate_limited" else "login_failed",
+            details=error,
+        )
+        resp = _json({"ok": False, "error": error}, 403 if "banned" in error else 401)
+        if fresh:
+            auth.set_device_cookie(resp, raw)
+        return resp
+    auth.log_access(_client_ip(request), request.path, request.method, "login_success", user["id"])
+    token = auth.new_session(user["id"], "user")
+    resp = _json({"ok": True, "user": user})
+    if fresh:
+        auth.set_device_cookie(resp, raw)
+    auth.set_session_cookie(resp, token)
     return resp
 
+
 async def h_me(request):
-    u=_user(request)
-    if not u: return _auth_error()
-    u["transactions"]=auth.transactions(u["id"])
-    return _json({"ok":True,"user":u,"create_cost":auth.CREATE_COST,"join_cost":auth.JOIN_COST,"play_cost":auth.PLAY_COST})
+    u = _user(request)
+    if not u:
+        return _auth_error()
+    u["transactions"] = auth.transactions(u["id"])
+    return _json({"ok": True, "user": u, "create_cost": auth.CREATE_COST, "join_cost": auth.JOIN_COST, "play_cost": auth.PLAY_COST})
+
 
 async def h_logout(request):
-    auth.logout(request.cookies.get("ra7_session",""))
-    resp=_json({"ok":True}); auth.clear_session_cookie(resp); return resp
+    auth.logout(request.cookies.get("ra7_session", ""))
+    resp = _json({"ok": True})
+    auth.clear_session_cookie(resp)
+    return resp
+
 
 async def h_admin_login(request):
-    try: body=await request.json()
-    except Exception: return _json({"ok":False,"error":"bad_request"},400)
-    if not await asyncio.to_thread(auth.admin_login,str(body.get("password",""))): return _json({"ok":False,"error":"invalid_admin_password"},401)
-    token=auth.new_session(None,"admin"); resp=_json({"ok":True}); auth.set_session_cookie(resp,token); return resp
+    try:
+        body = await request.json()
+    except Exception:
+        return _json({"ok": False, "error": "bad_request"}, 400)
+    if not await asyncio.to_thread(auth.admin_login, str(body.get("password", ""))):
+        return _json({"ok": False, "error": "invalid_admin_password"}, 401)
+    token = auth.new_session(None, "admin")
+    resp = _json({"ok": True})
+    auth.set_session_cookie(resp, token)
+    return resp
+
 
 async def h_admin_users(request):
-    if not _admin(request): return _auth_error()
-    return _json({"ok":True,"users":auth.admin_users()})
+    if not _admin(request):
+        return _auth_error()
+    return _json({"ok": True, "users": auth.admin_users()})
+
 
 async def h_admin_credit(request):
-    if not _admin(request): return _auth_error()
-    try: body=await request.json(); uid=int(body.get("user_id")); amount=int(body.get("amount"))
-    except Exception: return _json({"ok":False,"error":"bad_request"},400)
-    if not auth.credit(uid,amount): return _json({"ok":False,"error":"invalid_credit"},400)
-    return _json({"ok":True,"points":auth.user_points(uid)})
+    if not _admin(request):
+        return _auth_error()
+    try:
+        body = await request.json()
+        uid = int(body.get("user_id"))
+        amount = int(body.get("amount"))
+    except Exception:
+        return _json({"ok": False, "error": "bad_request"}, 400)
+    if not auth.credit(uid, amount):
+        return _json({"ok": False, "error": "invalid_credit"}, 400)
+    return _json({"ok": True, "points": auth.user_points(uid)})
+
 
 async def h_coupon_redeem(request):
-    user=_user(request)
-    if not user: return _auth_error()
-    try: body=await request.json()
-    except Exception: return _json({"ok":False,"error":"bad_request"},400)
-    ok,err,awarded=auth.redeem_coupon(user["id"],body.get("code",""))
-    if not ok: return _json({"ok":False,"error":err},400)
-    return _json({"ok":True,"awarded":awarded,"balance":auth.user_points(user["id"])})
+    user = _user(request)
+    if not user:
+        return _auth_error()
+    try:
+        body = await request.json()
+    except Exception:
+        return _json({"ok": False, "error": "bad_request"}, 400)
+    ok, err, awarded = auth.redeem_coupon(user["id"], body.get("code", ""))
+    if not ok:
+        return _json({"ok": False, "error": err}, 400)
+    return _json({"ok": True, "awarded": awarded, "balance": auth.user_points(user["id"])})
+
 
 async def h_admin_access(request):
-    if not _admin(request): return _auth_error()
+    if not _admin(request):
+        return _auth_error()
     return _json({"ok": True, "events": auth.admin_access_events(), "ips": auth.admin_ip_summary()})
 
+
 async def h_admin_ban_ip(request):
-    if not _admin(request): return _auth_error()
+    if not _admin(request):
+        return _auth_error()
     try:
-        body=await request.json()
-        ip=str(body.get("ip","")).strip()
-        hours=int(body.get("hours",2))
-        reason=str(body.get("reason","admin_review"))
+        body = await request.json()
+        ip = str(body.get("ip", "")).strip()
+        hours = int(body.get("hours", 2))
+        reason = str(body.get("reason", "admin_review"))
     except Exception:
-        return _json({"ok":False,"error":"bad_request"},400)
-    if not auth.admin_ban_ip(ip,hours,reason):
-        return _json({"ok":False,"error":"invalid_ip_or_duration"},400)
-    auth.log_access(_client_ip(request), request.path, request.method, 'admin_ip_ban', details=ip)
-    return _json({"ok":True})
+        return _json({"ok": False, "error": "bad_request"}, 400)
+    if not auth.admin_ban_ip(ip, hours, reason):
+        return _json({"ok": False, "error": "invalid_ip_or_duration"}, 400)
+    auth.log_access(_client_ip(request), request.path, request.method, "admin_ip_ban", details=ip)
+    return _json({"ok": True})
+
 
 async def h_admin_coupon_create(request):
-    if not _admin(request): return _auth_error()
+    if not _admin(request):
+        return _auth_error()
     try:
-        body=await request.json()
-        points=int(body.get("points",0)); uses=int(body.get("max_uses",1))
-        hours=float(body.get("expires_hours",0) or 0)
-        code=str(body.get("code","")).strip() or None
-    except Exception: return _json({"ok":False,"error":"bad_request"},400)
-    coupon=auth.create_coupon(points,uses,hours,code)
-    if not coupon: return _json({"ok":False,"error":"invalid_or_duplicate_coupon"},400)
-    return _json({"ok":True,"coupon":coupon})
+        body = await request.json()
+        points = int(body.get("points", 0))
+        uses = int(body.get("max_uses", 1))
+        hours = float(body.get("expires_hours", 0) or 0)
+        code = str(body.get("code", "")).strip() or None
+    except Exception:
+        return _json({"ok": False, "error": "bad_request"}, 400)
+    coupon = auth.create_coupon(points, uses, hours, code)
+    if not coupon:
+        return _json({"ok": False, "error": "invalid_or_duplicate_coupon"}, 400)
+    return _json({"ok": True, "coupon": coupon})
+
 
 async def h_admin_coupons(request):
-    if not _admin(request): return _auth_error()
-    return _json({"ok":True,"coupons":auth.list_coupons()})
-
-
-
-def _prune(ip):
-    cut = _now() - 86400
-    ip_hits[ip] = [t for t in ip_hits.get(ip, []) if t > cut]
-    return ip_hits[ip]
+    if not _admin(request):
+        return _auth_error()
+    return _json({"ok": True, "coupons": auth.list_coupons()})
 
 
 def _public(j):
@@ -272,7 +332,6 @@ def _public(j):
 
 
 async def _build(j):
-    owner = j["owner"]
     region = j["region"]
     try:
         j["stage"], j["msg"] = "generate", "gen"
@@ -283,7 +342,7 @@ async def _build(j):
         j["bot_uid"] = str(acc["uid"])
 
         j["stage"], j["msg"] = "login", "login"
-        async with _lock():                                  # one login at a time, spaced
+        async with _lock():
             wait = LOGIN_GAP - (_now() - _last_login[0])
             if wait > 0:
                 await asyncio.sleep(wait)
@@ -325,7 +384,6 @@ async def _build(j):
                 pass
 
 
-# ───────────── HTTP handlers ─────────────
 def _json(data, status=200):
     return web.json_response(data, status=status)
 
@@ -339,15 +397,21 @@ async def h_index(request):
 
 async def h_create(request):
     user = _user(request)
-    if not user: return _auth_error()
-    try: body = await request.json()
-    except Exception: return _json({"ok": False, "error": "bad_request"}, 400)
+    if not user:
+        return _auth_error()
+    try:
+        body = await request.json()
+    except Exception:
+        return _json({"ok": False, "error": "bad_request"}, 400)
     region = str(body.get("region", "")).strip().upper()
     team_code = re.sub(r"\D", "", str(body.get("team_code", "")))
-    if region not in REGIONS: return _json({"ok": False, "error": "bad_region"})
-    if not (4 <= len(team_code) <= 12): return _json({"ok": False, "error": "bad_code"})
+    if region not in REGIONS:
+        return _json({"ok": False, "error": "bad_region"})
+    if not (4 <= len(team_code) <= 12):
+        return _json({"ok": False, "error": "bad_code"})
     live = [j for j in jobs.values() if j["state"] in ("running", "ready")]
-    if len(live) >= MAX_BOTS: return _json({"ok": False, "error": "busy"})
+    if len(live) >= MAX_BOTS:
+        return _json({"ok": False, "error": "busy"})
     for j in live:
         if j.get("user_id") == user["id"]:
             return _json({"ok": True, "token": j["token"], "resumed": True})
@@ -355,9 +419,11 @@ async def h_create(request):
     if not auth.debit(user["id"], cost, "create_music_bot"):
         return _json({"ok": False, "error": "insufficient_points", "required": cost, "balance": auth.user_points(user["id"])}, 402)
     token = secrets.token_urlsafe(32)
-    j = {"token": token, "user_id": user["id"], "owner": "", "region": region, "team_code": team_code,
-         "state": "running", "stage": "generate", "msg": "gen", "created": _now(), "bot": None,
-         "friend": None, "bot_uid": None, "bot_name": None, "charged": cost}
+    j = {
+        "token": token, "user_id": user["id"], "owner": "", "region": region, "team_code": team_code,
+        "state": "running", "stage": "generate", "msg": "gen", "created": _now(), "bot": None,
+        "friend": None, "bot_uid": None, "bot_name": None, "charged": cost,
+    }
     jobs[token] = j
     asyncio.create_task(_build(j))
     return _json({"ok": True, "token": token, "balance": auth.user_points(user["id"])})
@@ -372,9 +438,11 @@ def _job(request, body=None):
 
 async def h_status(request):
     user = _user(request)
-    if not user: return _auth_error()
+    if not user:
+        return _auth_error()
     j = _job(request)
-    if j and j.get("user_id") != user["id"]: j = None
+    if j and j.get("user_id") != user["id"]:
+        j = None
     if not j:
         return _json({"ok": False, "error": "no_job"}, 404)
     return _json(_public(j))
@@ -388,7 +456,8 @@ async def _ctl(request, fn):
     j = _job(request, body)
     bot = j.get("bot") if j else None
     user = _user(request)
-    if not user: return _auth_error()
+    if not user:
+        return _auth_error()
     if not j or j.get("user_id") != user["id"]:
         log.warning("control %s: unknown or unauthorized token", request.path)
         return _json({"ok": False, "error": "no_job"}, 404)
@@ -397,7 +466,6 @@ async def _ctl(request, fn):
                     request.path, j.get("state"), j.get("stage"), j.get("msg"))
         return _json({"ok": False, "error": "no_bot"}, 404)
     if bot.closed:
-        # the game connection dropped on its own: don't keep showing "ready"
         log.warning("control %s: bot %s is closed (was state=%s)", request.path, j.get("bot_uid"), j.get("state"))
         if j.get("state") == "ready":
             j["state"] = "closed"
@@ -438,7 +506,7 @@ async def h_play(request):
             return {"ok": False, "error": "empty"}
         if not bot.in_team:
             return {"ok": False, "error": "not_in_squad"}
-        await bot.handle_command("!play " + q, str(bot.uid))
+        await bot.handle_command("@play " + q, str(bot.uid))
         return {"ok": True, "balance": auth.user_points(j["user_id"])}
     return await _ctl(request, fn)
 
@@ -449,7 +517,7 @@ async def h_action(request):
         if act in ("stop", "resume", "status"):
             if not bot.in_team:
                 return {"ok": False, "error": "not_in_squad"}
-            await bot.handle_command("!" + act, str(bot.uid))
+            await bot.handle_command("@" + act, str(bot.uid))
         elif act == "leave":
             await bot.leave()
         elif act == "remove":
@@ -484,7 +552,7 @@ async def _janitor():
 @web.middleware
 async def security_headers(request, handler):
     try:
-        auth.log_access(_client_ip(request), request.path, request.method, 'visit')
+        auth.log_access(_client_ip(request), request.path, request.method, "visit")
     except Exception:
         log.exception("access audit write failed")
     response = await handler(request)
@@ -521,7 +589,7 @@ def build_app():
     app.router.add_post("/api/bot/join", h_join)
     app.router.add_post("/api/bot/play", h_play)
     app.router.add_post("/api/bot/action", h_action)
-    try:                                   # keep the original status page of the project
+    try:
         import admin
         app.router.add_get("/status", admin._page_handler)
         app.router.add_get("/api/status", admin._api_handler)
