@@ -305,7 +305,7 @@ class SquadBot:
             except Exception as e:
                 log.warning("chat reconnect failed: %s", e)
         try:
-            self.chat_w.write(HELLXbuild_chat_auth(self.owner_uid, str(self.chat_region_id), self.key, self.iv))
+            self.chat_w.write(HELLXbuild_chat_auth(self.uid, str(self.chat_region_id), self.key, self.iv))
             await self.chat_w.drain()
         except Exception as e:
             log.warning("chat auth failed: %s", e)
@@ -315,19 +315,20 @@ class SquadBot:
             self.voice.stop()
             self.voice.voice_region_id = None
             self.voice.start(self.voice_region_id)
-        # امنح خادم الشات وقتاً لإكمال مصادقة الفريق قبل أول رسالة.
-        await asyncio.sleep(2.5)
-        if not self.chat_w or self.chat_w.transport.is_closing():
-            log.warning("team joined but chat is unavailable; welcome message not sent")
+        # مهلة أطول بعد مصادقة الفريق؛ لا نرسل قبل تهيئة اتصال الشات.
+        await asyncio.sleep(5)
+        if not self.chat_w or self.chat_w.is_closing():
+            log.error("WELCOME_NOT_SENT: chat writer is unavailable (uid=%s)", self.uid)
             return
-        sent = await self.say(M.t("help"))
-        if not sent:
-            await asyncio.sleep(1.2)
+        sent = False
+        for attempt in range(1, 4):
             sent = await self.say(M.t("help"))
-        if sent:
-            log.info("team welcome/help packet queued for bot %s", self.uid)
-        else:
-            log.warning("team welcome/help could not be queued for bot %s", self.uid)
+            log.info("WELCOME_SEND attempt=%s queued=%s uid=%s", attempt, sent, self.uid)
+            if sent:
+                break
+            await asyncio.sleep(2)
+        if not sent:
+            log.error("WELCOME_NOT_SENT: all send attempts failed (uid=%s)", self.uid)
 
     async def leave(self):
         try:
@@ -524,9 +525,12 @@ class SquadBot:
         message = f5.get("4", "")
         msg_type = str(f5.get("3", 0))
         if not isinstance(message, str) or not message.strip():
+            log.debug("CHAT_PACKET_NO_TEXT keys=%s f5=%s", sorted(map(str, f5.keys())),
+                      json.dumps(f5, ensure_ascii=False, default=str)[:1200])
             return
-        if sender == str(self.uid) or msg_type == "2" or not self.in_team:
+        if sender == str(self.uid) or not self.in_team:
             return
+        log.info("CHAT_TEXT_RECEIVED type=%s sender=%s text=%r", msg_type, sender, message[:160])
         name = ""
         f9 = f5.get("9")
         if isinstance(f9, dict):
@@ -558,18 +562,25 @@ class SquadBot:
 
     # ───────────── الأوامر ─────────────
     async def handle_command(self, message, sender_uid=None):
-        msg = message.strip()
-        if msg.lower().startswith("ra7 "):          # الرمز: RA7 play ... = !play ...
-            msg = "!" + msg[4:].strip()
-        # دعم الصيغ الثلاث داخل شات الفريق: !help و /help و @help.
-        # كما تُطبّق على بقية أوامر CATALOG/handle_command.
-        if msg[:1] in ("/", "@") and not msg.startswith("//"):
-            msg = "!" + msg[1:]
-        if not msg.startswith("!"):
+        msg = str(message or "").strip()
+        if not msg:
             return
-        parts = msg.split()
-        cmd = parts[0].lower()
-        args = parts[1:]
+        if msg.lower().startswith("ra7 "):
+            msg = msg[4:].strip()
+
+        # أوامر الفريق تقبل !help و /help و @help.
+        # بعض واجهات اللعبة تضيف اسم البوت بعد المنشن: @help@BotName.
+        raw_parts = msg.split()
+        head = raw_parts[0].strip()
+        if head.startswith(("/", "!", "@")):
+            head = head[1:]
+        if "@" in head:
+            head = head.split("@", 1)[0]
+        if not head:
+            return
+        cmd = "!" + head.lower()
+        args = raw_parts[1:]
+        log.info("COMMAND_PARSED cmd=%s args=%s sender=%s", cmd, args[:5], sender_uid)
         if self.command_hook:
             try:
                 if await self.command_hook(self, cmd[1:], args, sender_uid, False):
