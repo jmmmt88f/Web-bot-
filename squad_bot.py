@@ -68,20 +68,20 @@ EVO_MAP = {
 
 HELP_TEXT = (
     "[FF69B4]🎵 أوامر الموسيقى 🎵\n"
-    "[FFD700]!play اسم أغنية  ← بحث وتشغيل\n"
-    "[FFD700]!play رابط  ← تشغيل من رابط\n"
+    "[FFD700]@play اسم أغنية  ← بحث وتشغيل\n"
+    "[FFD700]@play رابط  ← تشغيل من رابط\n"
     "[FFD700]!search كلمات  ← عرض نتائج البحث\n"
     "[FFFFFF]!next / !previous  ← تنقل بين النتائج\n"
     "[FFFFFF]!select رقم  ← تشغيل نتيجة\n"
-    "[00FF7F]!stop  ← إيقاف مؤقت\n"
-    "[00FF7F]!resume  ← متابعة\n"
+    "[00FF7F]@stop  ← إيقاف مؤقت\n"
+    "[00FF7F]@resume  ← متابعة\n"
     "[00FF7F]!status  ← الأغنية الحالية\n"
     "[00FF7F]!sound 1-200  ← مستوى الصوت\n"
     "[FF8C00]!dance اسم/رقم  ← رقصة\n"
     "[FF8C00]!em  ← كل الرقصات\n"
     "[FF8C00]!evo_list  ← أسماء الرقصات\n"
     "[FF8C00]!5 / !3 / !6  ← ينشئ فريق ويدعوك"
-    "[FF4500]!leave  ← خروج البوت"
+    "[FF4500]@leave  ← خروج البوت"
 )
 
 EVO_LIST_TEXT = (
@@ -123,7 +123,7 @@ def _fmt(sec):
 def _ytdl_search(query, n=1):
     """يرجع قائمة نتائج [{title,url,channel,duration}]"""
     import yt_dlp
-    opts = {"quiet": True, "skip_download": True, "extract_flat": True, "noplaylist": True}
+    opts = {"quiet": True, "skip_download": True, "extract_flat": True, "noplaylist": True, "extractor_args": {"youtube": {"player_client": ["android", "ios", "web"]}}}
     with yt_dlp.YoutubeDL(opts) as ydl:
         if query.startswith(("http://", "https://")):
             info = ydl.extract_info(query, download=False)
@@ -568,7 +568,7 @@ class SquadBot:
         if msg.lower().startswith("ra7 "):
             msg = msg[4:].strip()
 
-        # أوامر الفريق تقبل !help و /help و @help.
+        # أوامر الفريق تقبل @help و /help و @help.
         # بعض واجهات اللعبة تضيف اسم البوت بعد المنشن: @help@BotName.
         raw_parts = msg.split()
         head = raw_parts[0].strip()
@@ -588,7 +588,7 @@ class SquadBot:
             except Exception as e:
                 log.warning("command hook error: %s", e)
         try:
-            if cmd == "!help":
+            if cmd == "@help":
                 await self.say(M.t("help"))
             elif cmd == "!play":
                 if not args:
@@ -639,9 +639,9 @@ class SquadBot:
                     return
                 self.voice._volume = int(args[0])
                 await self.say(M.t("volume", volume=args[0]))
-            elif cmd == "!stop":
+            elif cmd == "@stop":
                 await self._stop()
-            elif cmd == "!resume":
+            elif cmd == "@resume":
                 await self._resume()
             elif cmd == "!status":
                 await self._status()
@@ -651,7 +651,7 @@ class SquadBot:
                 await self._dance(args, sender_uid)
             elif cmd == "!em":
                 await self._start_em(args, sender_uid)
-            elif cmd == "!leave":
+            elif cmd == "@leave":
                 await self.say(M.t("bye"))
                 await asyncio.sleep(1)
                 if self.persistent:
