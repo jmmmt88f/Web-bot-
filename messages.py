@@ -127,7 +127,11 @@ def save():
 
 
 def text(key):
-    return _over.get(key, CATALOG[_INDEX[key]][2])
+    tpl = _over.get(key, CATALOG[_INDEX[key]][2])
+    # Older bot_messages.json files may override the help text and hide newer commands.
+    if key == "help" and "@kl" not in tpl.lower():
+        tpl = tpl.rstrip() + "\n[FFD700]@kl [FFFFFF]ID الرابطة  [00FF7F]• [FFFFFF]معلومات الرابطة والأعضاء"
+    return tpl
 
 
 def t(key, **kw):

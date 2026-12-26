@@ -29,13 +29,24 @@ def _base_url(login: dict, region: str) -> str:
 
 
 def _parse_response(raw: bytes, clan_id: str, region: str) -> Optional[dict]:
-    # بعض استجابات اللعبة تتضمن بادئة ثنائية قبل protobuf.
+    """Parse only a response that identifies the exact requested clan.
+
+    The old parser accepted any protobuf-looking bytes at offsets 0/16/32/48/64.
+    That could turn a header or unrelated message into plausible but false clan data.
+    """
+    if not raw or len(raw) < 10:
+        return None
+    wanted_id = str(clan_id).strip()
     for offset in (0, 64, 48, 32, 16):
+        if len(raw) <= offset + 6:
+            continue
         try:
             response = infoClan_pb2.GuildInfoResponse()
             response.ParseFromString(raw[offset:])
             guild = response.guildInfo
-            if not guild or not (guild.clanName or guild.clanId):
+            actual_id = str(getattr(guild, "clanId", 0) or 0)
+            # Never accept fallback IDs or a different clan's decoded payload.
+            if not guild or actual_id != wanted_id or not str(getattr(guild, "clanName", "") or "").strip():
                 continue
             members = []
             for entry in response.members:
@@ -59,15 +70,12 @@ def _parse_response(raw: bytes, clan_id: str, region: str) -> Optional[dict]:
                     "region": str(getattr(basic, "region", "") or ""),
                 })
             members.sort(key=lambda m: (m["weekly"], m["total"]), reverse=True)
-            logs = []
-            for item in response.activityLogs:
-                logs.append({"uid": str(item.uid), "points": int(item.points),
-                             "type": int(item.type), "timestamp": int(item.timestamp)})
-            created = int(getattr(guild, "createAt", 0) or 0)
-            last_active = int(getattr(guild, "lastActive", 0) or 0)
+            logs = [{"uid": str(item.uid), "points": int(item.points),
+                     "type": int(item.type), "timestamp": int(item.timestamp)}
+                    for item in response.activityLogs]
             return {
-                "clan_id": str(guild.clanId or clan_id),
-                "clan_name": str(guild.clanName or f"Guild {clan_id}"),
+                "clan_id": actual_id,
+                "clan_name": str(guild.clanName),
                 "captain_uid": str(guild.captainUid or 0),
                 "captain_name": next((m["name"] for m in members if m["uid"] == str(guild.captainUid)), "غير متوفر"),
                 "level": int(guild.clanLevel or 0),
@@ -76,13 +84,13 @@ def _parse_response(raw: bytes, clan_id: str, region: str) -> Optional[dict]:
                 "approval_method": int(guild.approvalMethod or 0),
                 "description": str(guild.description or ""),
                 "slogan": str(guild.slogan or ""),
-                "region": str(guild.region or region or "ME"),
+                "region": str(guild.region or region or "غير متوفر"),
                 "badge": int(guild.badge or 0),
                 "honor_points": int(guild.honorPoints or 0),
                 "total_glory": int(guild.totalActivity or 0),
                 "weekly_glory": int(guild.weeklyActivity or 0),
-                "created_at": created,
-                "last_active": last_active,
+                "created_at": int(guild.createAt or 0),
+                "last_active": int(guild.lastActive or 0),
                 "next_reward_at": int(response.nextRewardAt or 0),
                 "members": members,
                 "activity_logs": logs,
@@ -92,16 +100,25 @@ def _parse_response(raw: bytes, clan_id: str, region: str) -> Optional[dict]:
     return None
 
 
-def _parse_members(raw: bytes) -> dict:
+def _parse_members(raw: bytes, clan_id: str) -> dict:
+    wanted_id = str(clan_id).strip()
     for offset in (0, 64, 48, 32, 16):
+        if len(raw) <= offset + 6:
+            continue
         try:
             response = infoClan_pb2.GuildInfoResponse()
             response.ParseFromString(raw[offset:])
             result = {}
             for entry in response.members:
+                entry_clan_id = str(getattr(entry, "clanId", 0) or 0)
+                if entry_clan_id != wanted_id:
+                    continue
                 uid = str(getattr(entry.basicInfo, "uid", 0) or 0)
+                # Weekly contribution must come from weeklyActivity/contribution;
+                # totalActivity is a lifetime value and must never be labelled weekly.
+                points = int(getattr(entry, "weeklyActivity", 0) or getattr(entry, "contribution", 0) or 0)
                 if uid and uid != "0":
-                    result[uid] = int(getattr(entry, "weeklyActivity", 0) or getattr(entry, "contribution", 0) or getattr(entry, "totalActivity", 0) or 0)
+                    result[uid] = points
             if result:
                 return result
         except Exception:
@@ -153,7 +170,7 @@ async def fetch_clan_info(bot: Any, clan_id: str) -> dict:
             try:
                 members_response = await client.post(base + "/GetClanMembers", headers=headers, content=payload)
                 if members_response.status_code == 200:
-                    member_points = _parse_members(members_response.content)
+                    member_points = _parse_members(members_response.content, cid)
                     if member_points:
                         for member in data["members"]:
                             if member["uid"] in member_points:
