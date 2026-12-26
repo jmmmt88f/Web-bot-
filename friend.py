@@ -32,14 +32,19 @@ def build_body(author_uid, target_uid) -> bytes:
 
 async def send_friend_request(login: dict, target_uid, timeout: float = 15.0):
     """Returns (ok: bool, code: str). code in: sent | region | auth | http_<n> | error"""
-    base = str(login.get("server_url") or "").rstrip("/")
-    if not base:
-        return False, "error"
+    # Friend requests use the game client API host, not the MajorLogin host.
+    # The login response may contain a loginbp URL, which returns HTTP 500 for this route.
+    base = str(os.environ.get(
+        "FF_CLIENT_API_URL", "https://clientbp.ppmainecoonghj.com"
+    )).rstrip("/")
+    if not login.get("token") or not login.get("bot_uid"):
+        return False, "auth"
     headers = {
         "X-Unity-Version": "2018.4.11f1",
         "ReleaseVersion": str(login.get("release_version") or os.environ.get("FF_RELEASE", "OB56")),
         "Content-Type": "application/x-www-form-urlencoded",
         "X-GA": "v1 1",
+        "X-GA-SV": str(int(__import__("time").time())),
         "Authorization": f"Bearer {login['token']}",
         "User-Agent": "Dalvik/2.1.0 (Linux; U; Android 7.1.2; ASUS_Z01QD Build/QKQ1.190825.002)",
         "Connection": "Keep-Alive",
@@ -47,7 +52,7 @@ async def send_friend_request(login: dict, target_uid, timeout: float = 15.0):
     }
     body = build_body(login["bot_uid"], target_uid)
     try:
-        async with httpx.AsyncClient(verify=False, timeout=timeout) as c:
+        async with httpx.AsyncClient(verify=False, timeout=timeout, follow_redirects=False) as c:
             r = await c.post(base + "/RequestAddingFriend", headers=headers, content=body)
     except Exception:
         return False, "error"
@@ -57,4 +62,5 @@ async def send_friend_request(login: dict, target_uid, timeout: float = 15.0):
         return False, "region"
     if r.status_code in (401, 403):
         return False, "auth"
+    # Keep the dashboard code concise; never expose tokens or full server responses.
     return False, f"http_{r.status_code}"

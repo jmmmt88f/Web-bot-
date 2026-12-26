@@ -508,7 +508,7 @@ class SquadBot:
             return
         sent = False
         for attempt in range(1, 4):
-            sent = await self.say(M.t("help"))
+            sent = await self._say_squad(M.t("help"))
             log.info("WELCOME_SEND attempt=%s queued=%s uid=%s", attempt, sent, self.uid)
             if sent:
                 break
