@@ -133,14 +133,8 @@ async def h_register(request):
     try: body = await request.json()
     except Exception: return _json({"ok":False,"error":"bad_request"},400)
     raw, tampered = auth.parse_device_cookie(request.cookies.get("ra7_device", ""))
-    if tampered:
-        fph = auth.fingerprint_hash(request.headers.get("X-RA7-Fingerprint", ""))
-        with auth.db() as c:
-            owner = c.execute("SELECT id FROM users WHERE fingerprint_hash=?",(fph,)).fetchone()
-            if owner: c.execute("DELETE FROM sessions WHERE user_id=?",(owner["id"],))
-            c.execute("INSERT OR REPLACE INTO bans VALUES(?,?,?)",(fph,time.time()+7200,"tampered_device_cookie"))
-        resp = _json({"ok":False,"error":"device_cookie_tampered"},403)
-        return resp
+    # A stale signature can happen after a Railway restart/replica change when the
+    # app secret was not persisted. Treat it as a missing cookie, not an attack.
     fresh = raw is None
     raw = raw or secrets.token_urlsafe(32)
     user, error = await asyncio.to_thread(auth.register,str(body.get("email","")),str(body.get("password","")),str(body.get("code","")),raw,_client_ip(request),request.headers.get("X-RA7-Fingerprint", ""))
@@ -161,10 +155,8 @@ async def h_login(request):
     try: body=await request.json()
     except Exception: return _json({"ok":False,"error":"bad_request"},400)
     raw,tampered=auth.parse_device_cookie(request.cookies.get("ra7_device",""))
-    if tampered:
-        return _json({"ok":False,"error":"device_cookie_tampered"},403)
     fresh=raw is None; raw=raw or secrets.token_urlsafe(32)
-    user,error=await asyncio.to_thread(auth.login,str(body.get("email","")),str(body.get("password","")),raw,_client_ip(request),request.headers.get("X-RA7-Fingerprint", ""))
+    user,error=await asyncio.to_thread(auth.login,str(body.get("email","")),str(body.get("password","")),raw,_client_ip(request),request.headers.get("X-RA7-Fingerprint", ""),bool(tampered))
     if not user:
         auth.log_access(_client_ip(request), request.path, request.method,
                         'rate_limited' if error == 'rate_limited' else 'login_failed', details=error)
@@ -199,6 +191,31 @@ async def h_admin_login(request):
 async def h_admin_users(request):
     if not _admin(request): return _auth_error()
     return _json({"ok":True,"users":auth.admin_users()})
+
+async def h_admin_create_user(request):
+    # Owner-only account creation endpoint used by static/admin.html.
+    if not _admin(request): return _auth_error()
+    try:
+        body = await request.json()
+        email = str(body.get("email", "")).strip()
+        password = str(body.get("password", ""))
+        points = int(body.get("points", 0))
+        if points < 0 or points > 1000000:
+            return _json({"ok": False, "error": "invalid_points"}, 400)
+    except Exception:
+        return _json({"ok": False, "error": "bad_request"}, 400)
+    user, error = await asyncio.to_thread(auth.admin_create_user, email, password)
+    if not user:
+        return _json({"ok": False, "error": error}, 400)
+    if points:
+        try:
+            await asyncio.to_thread(auth.credit, user["id"], points, "owner_created_account_points")
+        except Exception:
+            log.exception("initial points grant failed for owner-created account %s", user["id"])
+            return _json({"ok": False, "error": "points_grant_failed", "user_created": True, "user": user}, 500)
+        user["points"] = points
+    auth.log_access(_client_ip(request), request.path, request.method, 'admin_created_user', user['id'])
+    return _json({"ok": True, "user": user})
 
 async def h_admin_credit(request):
     if not _admin(request): return _auth_error()
@@ -307,8 +324,7 @@ def _public(j):
         pass
     return {
         "ok": True, "state": j["state"], "stage": j["stage"], "stages": STAGES, "msg": j["msg"],
-        "friend": j.get("friend"), "friend_request": j.get("friend_request"),
-        "bot_uid": j.get("bot_uid"), "bot_name": j.get("bot_name"),
+        "friend": j.get("friend"), "bot_uid": j.get("bot_uid"), "bot_name": j.get("bot_name"),
         "region": j["region"], "in_team": bool(bot and not bot.closed and bot.in_team),
         "playing": title, "expires_in": max(0, int(j["created"] + BOT_TTL - _now())),
         "error": j.get("error"),
@@ -350,24 +366,12 @@ async def _build(j):
         if not login:
             raise RuntimeError("login")
 
-        if j.get("friend_uid"):
-            j["stage"], j["msg"] = "friend", "إرسال طلب الصداقة"
-            try:
-                ok, code = await friend.send_friend_request(login, j["friend_uid"])
-                j["friend_request"] = {"ok": bool(ok), "code": str(code), "target_uid": j["friend_uid"]}
-                if not ok:
-                    log.warning("friend request failed for job %s: %s", j.get("token", "")[:8], code)
-            except Exception as friend_error:
-                j["friend_request"] = {"ok": False, "code": type(friend_error).__name__, "target_uid": j["friend_uid"]}
-                log.warning("friend request exception: %s", friend_error)
-
         j["stage"], j["msg"] = "connect", "connect"
         bot = SquadBot(login, on_close=lambda b, _t=j["token"]: jobs.get(_t, {}).update(state="closed") if jobs.get(_t) else None)
         await bot.connect()
         bot.persistent = True
         bot.quiet = False
         bot.command_hook = None
-        bot.private_owner_uid = str(j.get("friend_uid") or "")
         j["bot"], j["bot_name"], j["bot_uid"] = bot, bot.name, str(bot.uid)
 
         j["stage"], j["msg"] = "join", "join"
@@ -418,10 +422,8 @@ async def h_create(request):
     except Exception: return _json({"ok": False, "error": "bad_request"}, 400)
     region = str(body.get("region", "")).strip().upper()
     team_code = re.sub(r"\D", "", str(body.get("team_code", "")))
-    friend_uid = re.sub(r"\D", "", str(body.get("friend_uid", "")))
     if region not in REGIONS: return _json({"ok": False, "error": "bad_region"})
     if not (4 <= len(team_code) <= 12): return _json({"ok": False, "error": "bad_code"})
-    if friend_uid and not (8 <= len(friend_uid) <= 12): return _json({"ok": False, "error": "bad_friend_uid"})
     live = [j for j in jobs.values() if j["state"] in ("running", "ready")]
     if len(live) >= MAX_BOTS: return _json({"ok": False, "error": "busy"})
     pro = auth.is_pro(user["id"])
@@ -433,7 +435,6 @@ async def h_create(request):
         return _json({"ok": False, "error": "insufficient_points", "required": cost, "balance": auth.user_points(user["id"])}, 402)
     token = secrets.token_urlsafe(32)
     j = {"token": token, "user_id": user["id"], "owner": "", "region": region, "team_code": team_code,
-         "friend_uid": friend_uid or None, "friend_request": None,
          "state": "running", "stage": "generate", "msg": "gen", "created": _now(), "bot": None,
          "friend": None, "bot_uid": None, "bot_name": None, "charged": cost,
          "error": None, "details": None}
@@ -600,6 +601,8 @@ def build_app():
     app.router.add_post("/api/auth/logout", h_logout)
     app.router.add_post("/api/admin/login", h_admin_login)
     app.router.add_get("/api/admin/users", h_admin_users)
+    app.router.add_post("/api/admin/users/create", h_admin_create_user)
+    app.router.add_post("/api/admin/create-user", h_admin_create_user)
     app.router.add_get("/api/admin/access", h_admin_access)
     app.router.add_post("/api/admin/access/ban", h_admin_ban_ip)
     app.router.add_post("/api/admin/access/unban", h_admin_unban_ip)
