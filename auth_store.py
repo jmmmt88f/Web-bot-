@@ -242,6 +242,33 @@ def refund(user_id,amount,reason='bot_creation_refund'):
         c.execute('UPDATE users SET points=points+? WHERE id=?',(amount,user_id))
         c.execute('INSERT INTO transactions(user_id,delta,reason,created) VALUES(?,?,?,?)',(user_id,amount,reason,time.time()))
 
+def admin_create_user(email, password):
+    """Create a verified account from the owner panel.
+
+    The account starts with a temporary device marker and is bound to the
+    first device that successfully logs in, matching the existing login flow.
+    """
+    email = str(email or '').strip().lower()
+    password = str(password or '')
+    if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email):
+        return None, 'bad_email'
+    if len(password) < 10:
+        return None, 'weak_password'
+    # A unique placeholder is required by users.device_hash; login() replaces
+    # it with the real device hash on the first successful login.
+    placeholder = 'extra:' + secrets.token_hex(24)
+    try:
+        with db() as c:
+            cur = c.execute(
+                'INSERT INTO users(email,password_hash,device_hash,fingerprint_hash,created,verified,points,disabled) '
+                'VALUES(?,?,?,?,?,1,0,0)',
+                (email, _pw_hash(password), placeholder, None, time.time())
+            )
+            uid = cur.lastrowid
+    except sqlite3.IntegrityError:
+        return None, 'email_exists'
+    return {'id': uid, 'email': email, 'points': 0, 'verified': 1}, 'ok'
+
 def admin_login(password):
     with db() as c: row=c.execute('SELECT password_hash FROM admin_credentials WHERE id=1').fetchone()
     return bool(row and _pw_ok(password,row['password_hash']))
