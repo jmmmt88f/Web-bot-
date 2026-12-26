@@ -17,22 +17,28 @@ CATALOG = [
     ("help", "قائمة الأوامر (@help أو /help أو !help)",
      "[C][B][00FFFF]━━━━◆ [FFFFFF]RA7 TOP | @jmt8f [00FFFF]◆━━━━\n"
      "[C][00FF7F]قائمة أوامر بوت الفريق\n"
+     "[B][FFD700]✦ [FFFFFF]الأوامر الأساسية [FFD700]✦\n"
+     "[FFD700]@msg [FFFFFF]النص  [00FF7F]• [FFFFFF]البوت يكتب كلامك\n"
+     "[FFD700]@info [FFFFFF]UID  [00FF7F]• [FF0000]تحت الصيانة 🛠\n"
+     "[FFD700]@bio [FFFFFF]UID  [00FF7F]• [FF0000]تحت الصيانة 🛠\n"
+     "[00FFFF]┄┄┄┄┄┄┄┄┄┄┄┄\n"
      "[B][00FFFF]▸ [FFFFFF]الموسيقى والبحث\n"
      "[FFD700]@play [FFFFFF]اسم أو رابط  [00FF7F]• [FFFFFF]بحث وتشغيل\n"
      "[FFD700]@search [FFFFFF]كلمات  [00FF7F]• [FFFFFF]عرض النتائج\n"
      "[FFD700]@next / @previous  [00FF7F]• [FFFFFF]التنقل بين النتائج\n"
      "[FFD700]@select [FFFFFF]رقم  [00FF7F]• [FFFFFF]تشغيل النتيجة\n"
+     "[00FFFF]┄┄┄┄┄┄┄┄┄┄┄┄\n"
      "[B][00FF7F]▸ [FFFFFF]التحكم بالصوت\n"
      "[FFD700]@stop [00FF7F]• [FFFFFF]إيقاف مؤقت  [00FFFF]| [FFD700]@resume [00FF7F]• [FFFFFF]متابعة\n"
      "[FFD700]@status [00FF7F]• [FFFFFF]الحالية  [00FFFF]| [FFD700]@sound [FFFFFF]1-200\n"
+     "[00FFFF]┄┄┄┄┄┄┄┄┄┄┄┄\n"
      "[B][00FFFF]▸ [FFFFFF]الرقصات والفريق\n"
      "[FFD700]@dance [FFFFFF]اسم/رقم  [00FF7F]• [FFFFFF]تشغيل رقصة\n"
      "[FFD700]@em [00FF7F]• [FFFFFF]الكل  [00FFFF]| [FFD700]@evo_list [00FF7F]• [FFFFFF]القائمة\n"
      "[FFD700]@3 / @5 / @6  [00FF7F]• [FFFFFF]إنشاء فريق ودعوتك\n"
      "[FFD700]@kl [FFFFFF]ID الرابطة  [00FF7F]• [FFFFFF]معلومات الرابطة والأعضاء\n"
+     "[00FFFF]┄┄┄┄┄┄┄┄┄┄┄┄\n"
      "[B][00FFFF]▸ [FFFFFF]معلومات اللاعبين\n"
-     "[FFD700]@info [FFFFFF]UID  [00FF7F]• [FFFFFF]الاسم والمستوى والمنطقة والإعجابات\n"
-     "[FFD700]@bio [FFFFFF]UID  [00FF7F]• [FFFFFF]نبذة اللاعب\n"
      "[FFD700]@check [FFFFFF]UID  [00FF7F]• [FFFFFF]فحص الحظر عبر خدمة خارجية\n"
      "[FF0000]@leave  [00FF7F]• [FFFFFF]مغادرة البوت\n"
      "[C][00FFFF]━━━ [FFFFFF]BY @jmt8f [00FFFF]━━━", ()),
@@ -95,6 +101,10 @@ CATALOG = [
     ("private_help", "رد البوت على الخاص",
      "[B][C][00FFFF]أهلاً! أنا بوت موسيقى  [00FF7F]| @jmt8f\n[B][C][FFD700]ادعُني لفريقك، وبعد ما أدخل اكتب @help في شات الفريق\n"
      "[B][C][00FF7F]@5 / @3 / @6 ← أنشئ لك فريق وأدعوك", ()),
+    # رسائل جديدة في آخر القائمة حتى لا يتغير ترقيم القديمة
+    ("msg_send", "رسالة أمر @msg", "{text}", ("text",)),
+    ("usage_msg", "طريقة @msg", "[FF0000]الصيغة: @msg النص  [00FFFF]| @jmt8f", ()),
+    ("maintenance", "أمر تحت الصيانة", "[FFD700]🛠 الأمر @{name} تحت الصيانة حالياً  [00FFFF]| @jmt8f", ("name",)),
 ]
 
 _INDEX = {c[0]: i for i, c in enumerate(CATALOG)}
@@ -133,17 +143,20 @@ def save():
 def text(key):
     tpl = _over.get(key, CATALOG[_INDEX[key]][2])
     # Older bot_messages.json files may override the help text and hide newer commands.
-    if key == "help":
+    if key == "help" and key in _over:
+        lines = [l for l in tpl.split("\n") if "@info " not in l and "@bio " not in l]
+        tpl = "\n".join(lines).rstrip()
         required = (
+            "[FFD700]@msg [FFFFFF]النص  [00FF7F]• [FFFFFF]البوت يكتب كلامك",
+            "[FFD700]@info [FFFFFF]UID  [00FF7F]• [FF0000]تحت الصيانة 🛠",
+            "[FFD700]@bio [FFFFFF]UID  [00FF7F]• [FF0000]تحت الصيانة 🛠",
             "[FFD700]@kl [FFFFFF]ID الرابطة  [00FF7F]• [FFFFFF]معلومات الرابطة والأعضاء",
-            "[FFD700]@info [FFFFFF]UID  [00FF7F]• [FFFFFF]معلومات اللاعب",
-            "[FFD700]@bio [FFFFFF]UID  [00FF7F]• [FFFFFF]نبذة اللاعب",
             "[FFD700]@check [FFFFFF]UID  [00FF7F]• [FFFFFF]فحص الحظر",
         )
         for line in required:
             command = line.split()[0].lower()
             if command not in tpl.lower():
-                tpl = tpl.rstrip() + "\n" + line
+                tpl += "\n" + line
     return tpl
 
 
