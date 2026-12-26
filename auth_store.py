@@ -159,11 +159,9 @@ def register(email,password,otp,raw_device,ip,fingerprint):
         # device binding, rate limits and server-side IP risk monitoring.
         existing=c.execute('SELECT id FROM users WHERE device_hash=? OR fingerprint_hash=?',(dh,fh)).fetchone()
         if existing and not pro:
-            c.execute('DELETE FROM sessions WHERE user_id=?',(existing['id'],))
-            c.execute('INSERT OR REPLACE INTO bans VALUES(?,?,?)',(dh,now+7200,'duplicate_device_registration'))
-            c.execute('INSERT OR REPLACE INTO bans VALUES(?,?,?)',(fh,now+7200,'duplicate_device_registration'))
-            if BAN_IP: c.execute('INSERT OR REPLACE INTO bans VALUES(?,?,?)',(ih,now+7200,'duplicate_device_registration'))
-            return None,'duplicate_device_banned'
+            # A repeat registration is not proof of tampering. Never ban or destroy
+            # the existing user's sessions merely because a browser retried signup.
+            return None,'device_already_registered'
         try:
             cur=c.execute('INSERT INTO users(email,password_hash,device_hash,fingerprint_hash,created,verified,points) VALUES(?,?,?,?,?,1,?)',(email,_pw_hash(password),'extra:'+secrets.token_hex(16) if pro else dh,None if pro else fh,now,0 if pro else WELCOME_POINTS))
             uid=cur.lastrowid
@@ -174,7 +172,7 @@ def register(email,password,otp,raw_device,ip,fingerprint):
             return None,'email_exists'
     return {'id':uid,'email':email,'points':0 if pro else WELCOME_POINTS},'ok'
 
-def login(email,password,raw_device,ip,fingerprint):
+def login(email,password,raw_device,ip,fingerprint,allow_rebind=False):
     email=email.strip().lower(); now=time.time(); dh=device_hash(raw_device); ih=ip_hash(ip); fh=fingerprint_hash(fingerprint)
     if not fingerprint: return None,'device_fingerprint_missing'
     with db() as c:
@@ -206,10 +204,13 @@ def login(email,password,raw_device,ip,fingerprint):
             try: c.execute('UPDATE users SET device_hash=?,fingerprint_hash=? WHERE id=?',(dh,fh,u['id']))
             except sqlite3.IntegrityError: return None,'device_in_use_contact_admin'
         elif not hmac.compare_digest(u['device_hash'],dh):
-            c.execute('INSERT OR REPLACE INTO bans VALUES(?,?,?)',(dh,now+7200,'device_mismatch'))
-            c.execute('INSERT OR REPLACE INTO bans VALUES(?,?,?)',(fh,now+7200,'device_mismatch'))
-            if BAN_IP: c.execute('INSERT OR REPLACE INTO bans VALUES(?,?,?)',(ih,now+7200,'device_mismatch'))
-            return None,'device_mismatch_banned'
+            if allow_rebind:
+                try:
+                    c.execute('UPDATE users SET device_hash=?,fingerprint_hash=? WHERE id=?',(dh,fh,u['id']))
+                except sqlite3.IntegrityError:
+                    return None,'device_in_use_contact_admin'
+            else:
+                return None,'device_mismatch'
         if not u['fingerprint_hash'] and not u['device_hash'].startswith('extra:'):
             try: c.execute('UPDATE users SET fingerprint_hash=? WHERE id=?',(fh,u['id']))
             except sqlite3.IntegrityError: return None,'device_mismatch_banned'
@@ -241,6 +242,22 @@ def refund(user_id,amount,reason='bot_creation_refund'):
     with db() as c:
         c.execute('UPDATE users SET points=points+? WHERE id=?',(amount,user_id))
         c.execute('INSERT INTO transactions(user_id,delta,reason,created) VALUES(?,?,?,?)',(user_id,amount,reason,time.time()))
+
+
+def admin_create_user(email, password):
+    email=str(email or '').strip().lower()
+    if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email): return None,'bad_email'
+    if len(str(password)) < 10: return None,'weak_password'
+    now=time.time()
+    try:
+        with db() as c:
+            cur=c.execute('INSERT INTO users(email,password_hash,device_hash,fingerprint_hash,created,verified,points) VALUES(?,?,?,?,?,1,0)',
+                          (email,_pw_hash(str(password)),'extra:'+secrets.token_hex(24),None,now))
+            uid=cur.lastrowid
+            c.execute('INSERT INTO transactions(user_id,delta,reason,created) VALUES(?,?,?,?)',(uid,0,'owner_created_account',now))
+    except sqlite3.IntegrityError:
+        return None,'email_exists'
+    return {'id':uid,'email':email,'points':0},'ok'
 
 def admin_login(password):
     with db() as c: row=c.execute('SELECT password_hash FROM admin_credentials WHERE id=1').fetchone()
