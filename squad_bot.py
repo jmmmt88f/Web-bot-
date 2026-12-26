@@ -230,18 +230,66 @@ def _clean_chat_text(msg):
 
 
 def _chunk_chat(msg, limit=None):
-    limit = limit or CHAT_CHUNK_BYTES
+    """Split game-chat text into UTF-8-safe packets under the protocol limit.
+
+    The previous implementation only split at newlines. A single long member
+    row could therefore exceed CHAT_CHUNK_BYTES and be rejected by the game.
+    This version also splits long lines at word boundaries, then at Unicode
+    character boundaries only when one token itself is too long.
+    """
+    try:
+        limit = int(limit or CHAT_CHUNK_BYTES)
+    except (TypeError, ValueError):
+        limit = 200
+    # Keep a conservative hard ceiling even if an environment override is too high.
+    limit = max(32, min(limit, 200))
+
     chunks, cur = [], ""
-    for line in str(msg).split("\n"):
-        cand = (cur + "\n" + line) if cur else line
-        if cur and len(cand.encode("utf-8")) > limit:
+
+    def size(value):
+        return len(value.encode("utf-8"))
+
+    def flush():
+        nonlocal cur
+        if cur.strip():
             chunks.append(cur)
-            cur = line
-        else:
-            cur = cand
-    if cur:
-        chunks.append(cur)
-    return [c for c in chunks if c.strip()]
+        cur = ""
+
+    for line_no, line in enumerate(str(msg).split("\n")):
+        if line_no:
+            if cur and size(cur + "\n") <= limit:
+                cur += "\n"
+            else:
+                flush()
+
+        # Keep spaces between words, but never let one long row bypass the cap.
+        for token in re.findall(r"\S+|\s+", line):
+            if not cur and token.isspace():
+                continue
+            candidate = cur + token
+            if size(candidate) <= limit:
+                cur = candidate
+                continue
+
+            if cur:
+                flush()
+
+            if size(token) <= limit:
+                cur = token.lstrip()
+                continue
+
+            # A single long word/UID/name: split by Unicode code point, not bytes.
+            piece = ""
+            for char in token:
+                if piece and size(piece + char) > limit:
+                    chunks.append(piece)
+                    piece = char
+                else:
+                    piece += char
+            cur = piece
+
+    flush()
+    return [part for part in chunks if part.strip()]
 
 
 
