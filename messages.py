@@ -18,7 +18,7 @@ CATALOG = [
      "[C][B][00FFFF]━━━━◆ [FFFFFF]RA7 TOP | @jmt8f [00FFFF]◆━━━━\n"
      "[C][00FF7F]قائمة أوامر بوت الفريق\n"
      "[B][FFD700]✦ [FFFFFF]الأوامر الأساسية [FFD700]✦\n"
-     "[FFD700]@msg [FFFFFF]النص  [00FF7F]• [FFFFFF]البوت يكتب كلامك\n"
+     "[FFD700]@msg [FFFFFF]النص  [00FF7F]• [FFFFFF]اكتب تيم كود و\n"
      "[FFD700]@info [FFFFFF]UID  [00FF7F]• [FF0000]تحت الصيانة 🛠\n"
      "[FFD700]@bio [FFFFFF]UID  [00FF7F]• [FF0000]تحت الصيانة 🛠\n"
      "[00FFFF]┄┄┄┄┄┄┄┄┄┄┄┄\n"
