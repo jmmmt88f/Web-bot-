@@ -7,6 +7,7 @@ SquadBot: جلسة بوت داخل اللعبة
 - أوامر الرقص والفرق
 """
 import asyncio
+import contextvars
 import json
 import logging
 import os
@@ -27,6 +28,7 @@ except Exception:
     DEcwHisPErMsG_pb2 = None
 
 log = logging.getLogger("squad_bot")
+_PRIVATE_REPLY_UID = contextvars.ContextVar("ra7_private_reply_uid", default=None)
 
 ALONE_GRACE = int(os.environ.get("ALONE_GRACE_SECONDS", "45"))
 WATCH_EVERY = 10
@@ -319,6 +321,7 @@ class SquadBot:
         self.persistent = False
         self._last_invite = None
         self.owner_uid = None
+        self.private_owner_uid = None
         self.voice_region_id = None
         self.chat_region_id = None
         self._joined = asyncio.Event()
@@ -662,11 +665,19 @@ class SquadBot:
 
     async def _private_reply(self, uid, text):
         try:
-            pkt = await xSEndMsg(text, 2, int(uid), int(uid), self.key, self.iv)
-            self.chat_w.write(pkt)
-            await self.chat_w.drain()
+            if not self.chat_w or self.chat_w.transport.is_closing():
+                return False
+            parts = _chunk_chat(_clean_chat_text(text))
+            for index, part in enumerate(parts):
+                pkt = await xSEndMsg(part, 2, int(uid), int(uid), self.key, self.iv)
+                self.chat_w.write(pkt)
+                await self.chat_w.drain()
+                if index + 1 < len(parts):
+                    await asyncio.sleep(0.35)
+            return True
         except Exception as e:
             log.warning("private reply failed: %s", e)
+            return False
 
     async def _on_whisper(self, data):
         if DEcwHisPErMsG_pb2 is None:
@@ -678,6 +689,10 @@ class SquadBot:
         except Exception:
             return
         if ctype in (0, 1) or not msg or str(uid) == str(self.uid):
+            return
+        # Only the UID entered on the website can control this bot through friend DM.
+        if not self.private_owner_uid or str(uid) != str(self.private_owner_uid):
+            log.info("private command ignored from non-owner friend uid=%s", uid)
             return
         log.info("private [%s]: %s", uid, msg)
         if msg.lower().startswith("ra7 "):
@@ -691,12 +706,16 @@ class SquadBot:
                     return
             except Exception as e:
                 log.warning("command hook error (private): %s", e)
-        if cmd in ("3", "5", "6"):
-            await self._private_reply(uid, f"[B][C][00FFFF]جاري إنشاء فريق {cmd} لاعبين...  | @jmt8f")
-            ok, text = await self.make_team(int(cmd), int(uid))
-            await self._private_reply(uid, ("[B][C][00FF7F]" if ok else "[B][C][FF0000]") + text)
-        else:
+        # Private friend chat accepts the same @commands as squad chat.
+        # Replies from handle_command are routed back to this friend, not to the squad.
+        if msg[:1] not in ("@", "!", "/") and not msg.lower().startswith("ra7 "):
             await self._private_reply(uid, M.t("private_help"))
+            return
+        token = _PRIVATE_REPLY_UID.set(str(uid))
+        try:
+            await self.handle_command(msg, str(uid))
+        finally:
+            _PRIVATE_REPLY_UID.reset(token)
 
     async def _on_chat_packet(self, pd):
         f5 = pd.get("5")
@@ -721,7 +740,7 @@ class SquadBot:
         self._last_activity = time.time()
         asyncio.create_task(self.handle_command(message.strip(), sender))
 
-    async def say(self, message):
+    async def _say_squad(self, message):
         if not self.chat_w or self.chat_w.transport.is_closing():
             log.warning("say(): chat connection is closed, message dropped")
             return False
@@ -740,6 +759,12 @@ class SquadBot:
         except Exception as e:
             log.warning("send failed: %s", e)
             return False
+
+    async def say(self, message):
+        private_uid = _PRIVATE_REPLY_UID.get()
+        if private_uid:
+            return await self._private_reply(private_uid, message)
+        return await self._say_squad(message)
 
     async def handle_command(self, message, sender_uid=None):
         msg = str(message or "").strip()
@@ -805,7 +830,7 @@ class SquadBot:
                     await asyncio.sleep(0.7)
                     for i in range(30):
                         colored = f"[b][c][{colors[i % len(colors)]}]{message_text}"
-                        if not await self.say(colored):
+                        if not await self._say_squad(colored):
                             break
                         sent += 1
                         await asyncio.sleep(0.5)

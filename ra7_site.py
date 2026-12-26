@@ -307,7 +307,8 @@ def _public(j):
         pass
     return {
         "ok": True, "state": j["state"], "stage": j["stage"], "stages": STAGES, "msg": j["msg"],
-        "friend": j.get("friend"), "bot_uid": j.get("bot_uid"), "bot_name": j.get("bot_name"),
+        "friend": j.get("friend"), "friend_request": j.get("friend_request"),
+        "bot_uid": j.get("bot_uid"), "bot_name": j.get("bot_name"),
         "region": j["region"], "in_team": bool(bot and not bot.closed and bot.in_team),
         "playing": title, "expires_in": max(0, int(j["created"] + BOT_TTL - _now())),
         "error": j.get("error"),
@@ -349,12 +350,24 @@ async def _build(j):
         if not login:
             raise RuntimeError("login")
 
+        if j.get("friend_uid"):
+            j["stage"], j["msg"] = "friend", "إرسال طلب الصداقة"
+            try:
+                ok, code = await friend.send_friend_request(login, j["friend_uid"])
+                j["friend_request"] = {"ok": bool(ok), "code": str(code), "target_uid": j["friend_uid"]}
+                if not ok:
+                    log.warning("friend request failed for job %s: %s", j.get("token", "")[:8], code)
+            except Exception as friend_error:
+                j["friend_request"] = {"ok": False, "code": type(friend_error).__name__, "target_uid": j["friend_uid"]}
+                log.warning("friend request exception: %s", friend_error)
+
         j["stage"], j["msg"] = "connect", "connect"
         bot = SquadBot(login, on_close=lambda b, _t=j["token"]: jobs.get(_t, {}).update(state="closed") if jobs.get(_t) else None)
         await bot.connect()
         bot.persistent = True
         bot.quiet = False
         bot.command_hook = None
+        bot.private_owner_uid = str(j.get("friend_uid") or "")
         j["bot"], j["bot_name"], j["bot_uid"] = bot, bot.name, str(bot.uid)
 
         j["stage"], j["msg"] = "join", "join"
@@ -405,8 +418,10 @@ async def h_create(request):
     except Exception: return _json({"ok": False, "error": "bad_request"}, 400)
     region = str(body.get("region", "")).strip().upper()
     team_code = re.sub(r"\D", "", str(body.get("team_code", "")))
+    friend_uid = re.sub(r"\D", "", str(body.get("friend_uid", "")))
     if region not in REGIONS: return _json({"ok": False, "error": "bad_region"})
     if not (4 <= len(team_code) <= 12): return _json({"ok": False, "error": "bad_code"})
+    if friend_uid and not (8 <= len(friend_uid) <= 12): return _json({"ok": False, "error": "bad_friend_uid"})
     live = [j for j in jobs.values() if j["state"] in ("running", "ready")]
     if len(live) >= MAX_BOTS: return _json({"ok": False, "error": "busy"})
     pro = auth.is_pro(user["id"])
@@ -418,6 +433,7 @@ async def h_create(request):
         return _json({"ok": False, "error": "insufficient_points", "required": cost, "balance": auth.user_points(user["id"])}, 402)
     token = secrets.token_urlsafe(32)
     j = {"token": token, "user_id": user["id"], "owner": "", "region": region, "team_code": team_code,
+         "friend_uid": friend_uid or None, "friend_request": None,
          "state": "running", "stage": "generate", "msg": "gen", "created": _now(), "bot": None,
          "friend": None, "bot_uid": None, "bot_name": None, "charged": cost,
          "error": None, "details": None}
