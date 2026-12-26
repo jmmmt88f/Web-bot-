@@ -25,9 +25,18 @@ def _varint(n: int) -> bytes:
             return bytes(out)
 
 
-def build_body(author_uid, target_uid) -> bytes:
+def build_body(author_uid, target_uid, key=None, iv=None) -> bytes:
+    """Build the request using the AES material negotiated for this login session."""
+    key = key or AES_KEY
+    iv = iv or AES_IV
+    if not isinstance(key, (bytes, bytearray)):
+        key = bytes.fromhex(str(key))
+    if not isinstance(iv, (bytes, bytearray)):
+        iv = bytes.fromhex(str(iv))
+    if len(key) not in (16, 24, 32) or len(iv) != AES.block_size:
+        raise ValueError("invalid_session_aes_material")
     raw = b"\x08" + _varint(author_uid) + b"\x10" + _varint(target_uid) + b"\x18\x01"
-    return AES.new(AES_KEY, AES.MODE_CBC, AES_IV).encrypt(pad(raw, AES.block_size))
+    return AES.new(bytes(key), AES.MODE_CBC, bytes(iv)).encrypt(pad(raw, AES.block_size))
 
 
 async def send_friend_request(login: dict, target_uid, timeout: float = 15.0):
@@ -50,7 +59,13 @@ async def send_friend_request(login: dict, target_uid, timeout: float = 15.0):
         "Connection": "Keep-Alive",
         "Accept-Encoding": "gzip",
     }
-    body = build_body(login["bot_uid"], target_uid)
+    # do_login() returns the negotiated AES key/IV from MajorLogin.  Using only
+    # the static defaults can make the game API reject the add-friend request.
+    body = build_body(
+        login["bot_uid"], target_uid,
+        login.get("key") or AES_KEY,
+        login.get("iv") or AES_IV,
+    )
     try:
         async with httpx.AsyncClient(verify=False, timeout=timeout, follow_redirects=False) as c:
             r = await c.post(base + "/RequestAddingFriend", headers=headers, content=body)
