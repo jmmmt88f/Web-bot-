@@ -133,8 +133,14 @@ async def h_register(request):
     try: body = await request.json()
     except Exception: return _json({"ok":False,"error":"bad_request"},400)
     raw, tampered = auth.parse_device_cookie(request.cookies.get("ra7_device", ""))
-    # A stale signature can happen after a Railway restart/replica change when the
-    # app secret was not persisted. Treat it as a missing cookie, not an attack.
+    if tampered:
+        fph = auth.fingerprint_hash(request.headers.get("X-RA7-Fingerprint", ""))
+        with auth.db() as c:
+            owner = c.execute("SELECT id FROM users WHERE fingerprint_hash=?",(fph,)).fetchone()
+            if owner: c.execute("DELETE FROM sessions WHERE user_id=?",(owner["id"],))
+            c.execute("INSERT OR REPLACE INTO bans VALUES(?,?,?)",(fph,time.time()+7200,"tampered_device_cookie"))
+        resp = _json({"ok":False,"error":"device_cookie_tampered"},403)
+        return resp
     fresh = raw is None
     raw = raw or secrets.token_urlsafe(32)
     user, error = await asyncio.to_thread(auth.register,str(body.get("email","")),str(body.get("password","")),str(body.get("code","")),raw,_client_ip(request),request.headers.get("X-RA7-Fingerprint", ""))
@@ -155,8 +161,10 @@ async def h_login(request):
     try: body=await request.json()
     except Exception: return _json({"ok":False,"error":"bad_request"},400)
     raw,tampered=auth.parse_device_cookie(request.cookies.get("ra7_device",""))
+    if tampered:
+        return _json({"ok":False,"error":"device_cookie_tampered"},403)
     fresh=raw is None; raw=raw or secrets.token_urlsafe(32)
-    user,error=await asyncio.to_thread(auth.login,str(body.get("email","")),str(body.get("password","")),raw,_client_ip(request),request.headers.get("X-RA7-Fingerprint", ""),bool(tampered))
+    user,error=await asyncio.to_thread(auth.login,str(body.get("email","")),str(body.get("password","")),raw,_client_ip(request),request.headers.get("X-RA7-Fingerprint", ""))
     if not user:
         auth.log_access(_client_ip(request), request.path, request.method,
                         'rate_limited' if error == 'rate_limited' else 'login_failed', details=error)
@@ -191,15 +199,6 @@ async def h_admin_login(request):
 async def h_admin_users(request):
     if not _admin(request): return _auth_error()
     return _json({"ok":True,"users":auth.admin_users()})
-
-async def h_admin_create_user(request):
-    if not _admin(request): return _auth_error()
-    try: body=await request.json()
-    except Exception: return _json({"ok":False,"error":"bad_request"},400)
-    user,error=await asyncio.to_thread(auth.admin_create_user,str(body.get("email","")),str(body.get("password","")))
-    if not user: return _json({"ok":False,"error":error},400)
-    auth.log_access(_client_ip(request),request.path,request.method,'admin_created_user',user['id'])
-    return _json({"ok":True,"user":user})
 
 async def h_admin_credit(request):
     if not _admin(request): return _auth_error()
@@ -585,7 +584,6 @@ def build_app():
     app.router.add_post("/api/auth/logout", h_logout)
     app.router.add_post("/api/admin/login", h_admin_login)
     app.router.add_get("/api/admin/users", h_admin_users)
-    app.router.add_post("/api/admin/users/create", h_admin_create_user)
     app.router.add_get("/api/admin/access", h_admin_access)
     app.router.add_post("/api/admin/access/ban", h_admin_ban_ip)
     app.router.add_post("/api/admin/access/unban", h_admin_unban_ip)

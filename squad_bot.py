@@ -84,6 +84,7 @@ HELP_TEXT = (
     "[FFD700]@evo_list  ← أسماء الرقصات\n"
     "[00FFFF]@5 / @3 / @6  ← ينشئ فريق ويدعوك\n"
     "[FFD700]@kl ID  ← معلومات الرابطة والأعضاء\n"
+    "[00FFFF]@msg كود_الفريق نص  ← إرسال رسالة ملونة 30 مرة داخل الفريق\n"
     "[FF0000]@leave  ← خروج البوت"
 )
 
@@ -777,6 +778,56 @@ class SquadBot:
                     await self.say("[FF4444]تعذر جلب معلومات الرابطة: [FFFFFF]" + str(result.get("error", "unknown")))
                     return
                 await self.say(format_clan_report(result))
+            elif cmd == "@msg":
+                # Example: @msg 123456789 RA7 TOP {name}
+                if len(raw_parts) < 3 or not raw_parts[1].isdigit():
+                    await self.say("[FF4444]الاستخدام: [FFD700]@msg كود_الفريق نص_الرسالة")
+                    return
+                team_code = raw_parts[1]
+                message_text = " ".join(raw_parts[2:]).strip()
+                if not message_text:
+                    await self.say("[FF4444]اكتب نص الرسالة بعد كود الفريق.")
+                    return
+                message_text = (message_text
+                                .replace("{name}", str(self.name or "RA7 BOT"))
+                                .replace("{uid}", str(self.uid)))
+                if len(message_text.encode("utf-8")) > 180:
+                    await self.say("[FF4444]الرسالة طويلة جداً. اختصرها حتى لا تتجاوز حد الشات.")
+                    return
+                await self.say("[00FFFF]✦ RA7 TOP | جاري دخول الفريق لإرسال رسالتك...")
+                joined = await self._join_team_code(team_code, attempts=2, wait=6.0)
+                if not joined:
+                    await self.say("[FF4444]تعذر دخول الفريق. تحقق من الكود وأن الفريق مفتوح.")
+                    return
+                colors = ("FFD700", "00FFFF", "00FF7F", "FF66CC", "FF8C00", "FFFFFF")
+                sent = 0
+                try:
+                    await asyncio.sleep(0.7)
+                    for i in range(30):
+                        colored = f"[b][c][{colors[i % len(colors)]}]{message_text}"
+                        if not await self.say(colored):
+                            break
+                        sent += 1
+                        await asyncio.sleep(0.5)
+                finally:
+                    try:
+                        await self._send_online(await ExiT(None, self.key, self.iv))
+                    except Exception as leave_error:
+                        log.warning("msg command leave failed: %s", leave_error)
+                await self.say(f"[00FF7F]✦ اكتمل إرسال {sent}/30 رسالة ملونة.")
+            elif cmd in ("@info", "@bio", "@check"):
+                if not args or not args[0].isdigit():
+                    await self.say(f"[FF4444]طريقة الاستخدام: [FFD700]{cmd} UID")
+                    return
+                from player_features import player_info, player_bio, player_check
+                await self.say("[00FFFF]✦ RA7 TOP | جاري جلب بيانات اللاعب...")
+                if cmd == "@info":
+                    reply = await player_info(args[0])
+                elif cmd == "@bio":
+                    reply = await player_bio(args[0])
+                else:
+                    reply = await player_check(args[0])
+                await self.say(reply)
             elif cmd == "@play":
                 if not args:
                     await self.say(M.t("play_usage"))

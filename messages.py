@@ -29,7 +29,11 @@ CATALOG = [
      "[FFD700]@dance [FFFFFF]اسم/رقم  [00FF7F]• [FFFFFF]تشغيل رقصة\n"
      "[FFD700]@em [00FF7F]• [FFFFFF]الكل  [00FFFF]| [FFD700]@evo_list [00FF7F]• [FFFFFF]القائمة\n"
      "[FFD700]@3 / @5 / @6  [00FF7F]• [FFFFFF]إنشاء فريق ودعوتك\n"
-     "[FFD700]@kl [FFFFFF]ID الرابطة  [00FF7F]• [FFFFFF]عرض معلومات الكلان والأعضاء\n"
+     "[FFD700]@kl [FFFFFF]ID الرابطة  [00FF7F]• [FFFFFF]معلومات الرابطة والأعضاء\n"
+     "[B][00FFFF]▸ [FFFFFF]معلومات اللاعبين\n"
+     "[FFD700]@info [FFFFFF]UID  [00FF7F]• [FFFFFF]الاسم والمستوى والمنطقة والإعجابات\n"
+     "[FFD700]@bio [FFFFFF]UID  [00FF7F]• [FFFFFF]نبذة اللاعب\n"
+     "[FFD700]@check [FFFFFF]UID  [00FF7F]• [FFFFFF]فحص الحظر عبر خدمة خارجية\n"
      "[FF0000]@leave  [00FF7F]• [FFFFFF]مغادرة البوت\n"
      "[C][00FFFF]━━━ [FFFFFF]BY @jmt8f [00FFFF]━━━", ()),
     ("play_usage", "طريقة @play لو كتبه بدون اسم",
@@ -129,8 +133,17 @@ def save():
 def text(key):
     tpl = _over.get(key, CATALOG[_INDEX[key]][2])
     # Older bot_messages.json files may override the help text and hide newer commands.
-    if key == "help" and "@kl" not in tpl.lower():
-        tpl = tpl.rstrip() + "\n[FFD700]@kl [FFFFFF]ID الرابطة  [00FF7F]• [FFFFFF]معلومات الرابطة والأعضاء"
+    if key == "help":
+        required = (
+            "[FFD700]@kl [FFFFFF]ID الرابطة  [00FF7F]• [FFFFFF]معلومات الرابطة والأعضاء",
+            "[FFD700]@info [FFFFFF]UID  [00FF7F]• [FFFFFF]معلومات اللاعب",
+            "[FFD700]@bio [FFFFFF]UID  [00FF7F]• [FFFFFF]نبذة اللاعب",
+            "[FFD700]@check [FFFFFF]UID  [00FF7F]• [FFFFFF]فحص الحظر",
+        )
+        for line in required:
+            command = line.split()[0].lower()
+            if command not in tpl.lower():
+                tpl = tpl.rstrip() + "\n" + line
     return tpl
 
 

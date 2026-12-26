@@ -37,7 +37,7 @@ def _parse_response(raw: bytes, clan_id: str, region: str) -> Optional[dict]:
     if not raw or len(raw) < 10:
         return None
     wanted_id = str(clan_id).strip()
-    for offset in (0, 64, 48, 32, 16):
+    for offset in range(0, min(len(raw) - 6, 132) + 1):
         if len(raw) <= offset + 6:
             continue
         try:
@@ -197,9 +197,11 @@ def format_clan_report(data: dict) -> str:
             return "غير متوفر"
 
     lines = [
-        "[C][00FFFF]━━━━◆ [FFFFFF]معلومات الرابطة [00FFFF]◆━━━━",
-        f"[FFD700]الاسم: [FFFFFF]{data.get('clan_name') or 'غير متوفر'}",
-        f"[FFD700]ID: [FFFFFF]{data.get('clan_id', '-')}",
+        "[C][FFD700]✦━━━━━━━━━━━━━━━━━━━━✦",
+        "[C][00FFFF]      RA7 TOP  •  CLAN PROFILE",
+        "[C][FFD700]✦━━━━━━━━━━━━━━━━━━━━✦",
+        f"[C][00FF7F]✦ اسم الرابطة: [FFFFFF]{data.get('clan_name') or 'غير متوفر'}",
+        f"[FFD700]معرّف الرابطة: [FFFFFF]{data.get('clan_id', '-')}",
         f"[FFD700]المستوى: [FFFFFF]{data.get('level', 0)}",
         f"[FFD700]الأعضاء: [FFFFFF]{data.get('member_count', 0)}/{data.get('capacity', 0)}",
         f"[FFD700]القائد: [FFFFFF]{data.get('captain_name', 'غير متوفر')} [00FFFF]| UID: {data.get('captain_uid', '0')}",
