@@ -1,120 +1,221 @@
 # -*- coding: utf-8 -*-
-"""Clan lookup and join-request helpers for the live RA7 MUSIC bot."""
+"""قراءة معلومات الرابطة عبر بروتوكول اللعبة؛ لا ينفذ طلبات انضمام."""
+from __future__ import annotations
+
 import time
+from datetime import datetime
+from typing import Any, Dict, Optional
+from urllib.parse import urlparse
+
 import httpx
 from Crypto.Cipher import AES
 from Crypto.Util.Padding import pad
 import infoClan_pb2
 
-AES_KEY = b'4>!?DMF*4U+:T$.4'
-AES_IV = b'tru1*eN!tIC.b}j~'
-HEADERS_BASE = {
-    "User-Agent": "UnityPlayer/2018.4.12f1 (UnityWebRequest/1.0, libcurl/8.5.0-DEV)",
-    "Accept": "*/*", "Accept-Encoding": "deflate, gzip",
-    "Content-Type": "application/x-www-form-urlencoded",
-    "X-Unity-Version": "2018.4.12f1", "X-GA": "v1 1",
-}
+_AES_KEY = b"4>!?DMF*4U+:T$.4"
+_AES_IV = b"tru1*eN!tIC.b}j~"
 
 
-def _region_url(region, server_url=None):
+def _base_url(login: dict, region: str) -> str:
+    raw = str(login.get("server_url") or "").strip().rstrip("/")
+    if raw:
+        return raw
     reg = str(region or "ME").upper()
-    u = str(server_url or "").strip().rstrip("/")
-    if reg == "IND" and (not u or "ppmainecoonghj.com" in u or "client.ind.freefiremobile.com" in u):
+    if reg == "IND":
         return "https://clientbp.freefireind.in"
-    if reg in ("BR", "US", "NA", "SAC") and (not u or "ppmainecoonghj.com" in u):
+    if reg in ("BR", "US", "NA", "SAC"):
         return "https://client.us.freefiremobile.com"
-    return u or "https://clientbp.ppmainecoonghj.com"
+    return "https://clientbp.ppmainecoonghj.com"
 
 
-def _encrypt(raw):
-    return AES.new(AES_KEY, AES.MODE_CBC, AES_IV).encrypt(pad(raw, AES.block_size))
-
-
-def _varint(n):
-    n = int(n)
-    out = bytearray()
-    while n > 0x7f:
-        out.append((n & 0x7f) | 0x80)
-        n >>= 7
-    out.append(n & 0x7f)
-    return bytes(out)
-
-
-def _headers(token, base_url, timestamp, release="OB56"):
-    host = base_url.replace("https://", "").replace("http://", "").split("/")[0]
-    h = dict(HEADERS_BASE)
-    h.update({"Authorization": f"Bearer {token}", "X-GA-SV": str(int(timestamp or time.time())),
-              "ReleaseVersion": release, "Host": host})
-    return h
-
-
-def _parse_info(raw, clan_id, region):
+def _parse_response(raw: bytes, clan_id: str, region: str) -> Optional[dict]:
+    # بعض استجابات اللعبة تتضمن بادئة ثنائية قبل protobuf.
     for offset in (0, 64, 48, 32, 16):
         try:
-            pb = infoClan_pb2.GuildInfoResponse()
-            pb.ParseFromString(raw[offset:])
-            gi = pb.guildInfo
-            if gi and (gi.clanName or gi.clanId):
-                return {
-                    "clan_id": str(gi.clanId or clan_id),
-                    "clan_name": str(gi.clanName or f"Guild {clan_id}"),
-                    "captain_uid": int(gi.captainUid or 0),
-                    "level": int(gi.clanLevel or 1),
-                    "capacity": int(gi.capacity or 55),
-                    "member_count": int(gi.memberNum or 0),
-                    "approval_method": int(gi.approvalMethod or 0),
-                    "slogan": str(gi.slogan or gi.description or ""),
-                    "region": str(gi.region or region or "ME"),
-                    "honor_points": int(gi.honorPoints or 0),
-                    "total_glory": int(gi.totalActivity or 0),
-                    "weekly_glory": int(gi.weeklyActivity or 0),
-                    "members": [{"uid": str(m.basicInfo.uid),
-                                 "name": str(m.basicInfo.nickname),
-                                 "weekly": int(m.weeklyActivity or m.contribution or m.totalActivity or 0)}
-                                for m in pb.members if getattr(m, "basicInfo", None)],
-                }
+            response = infoClan_pb2.GuildInfoResponse()
+            response.ParseFromString(raw[offset:])
+            guild = response.guildInfo
+            if not guild or not (guild.clanName or guild.clanId):
+                continue
+            members = []
+            for entry in response.members:
+                basic = entry.basicInfo
+                uid = str(getattr(basic, "uid", 0) or 0)
+                if not uid or uid == "0":
+                    continue
+                members.append({
+                    "uid": uid,
+                    "name": str(getattr(basic, "nickname", "") or "لا يوجد"),
+                    "level": int(getattr(basic, "level", 0) or 0),
+                    "rank": int(getattr(basic, "rank", 0) or 0),
+                    "rank_points": int(getattr(basic, "rankPoints", 0) or 0),
+                    "cs_rank": int(getattr(basic, "csRank", 0) or 0),
+                    "liked": int(getattr(basic, "liked", 0) or 0),
+                    "role": int(getattr(entry, "role", 0) or 0),
+                    "joined_at": int(getattr(entry, "joinTime", 0) or 0),
+                    "last_login": int(getattr(basic, "lastLoginAt", 0) or 0),
+                    "weekly": int(getattr(entry, "weeklyActivity", 0) or getattr(entry, "contribution", 0) or 0),
+                    "total": int(getattr(entry, "totalActivity", 0) or 0),
+                    "region": str(getattr(basic, "region", "") or ""),
+                })
+            members.sort(key=lambda m: (m["weekly"], m["total"]), reverse=True)
+            logs = []
+            for item in response.activityLogs:
+                logs.append({"uid": str(item.uid), "points": int(item.points),
+                             "type": int(item.type), "timestamp": int(item.timestamp)})
+            created = int(getattr(guild, "createAt", 0) or 0)
+            last_active = int(getattr(guild, "lastActive", 0) or 0)
+            return {
+                "clan_id": str(guild.clanId or clan_id),
+                "clan_name": str(guild.clanName or f"Guild {clan_id}"),
+                "captain_uid": str(guild.captainUid or 0),
+                "captain_name": next((m["name"] for m in members if m["uid"] == str(guild.captainUid)), "غير متوفر"),
+                "level": int(guild.clanLevel or 0),
+                "capacity": int(guild.capacity or 0),
+                "member_count": int(guild.memberNum or len(members)),
+                "approval_method": int(guild.approvalMethod or 0),
+                "description": str(guild.description or ""),
+                "slogan": str(guild.slogan or ""),
+                "region": str(guild.region or region or "ME"),
+                "badge": int(guild.badge or 0),
+                "honor_points": int(guild.honorPoints or 0),
+                "total_glory": int(guild.totalActivity or 0),
+                "weekly_glory": int(guild.weeklyActivity or 0),
+                "created_at": created,
+                "last_active": last_active,
+                "next_reward_at": int(response.nextRewardAt or 0),
+                "members": members,
+                "activity_logs": logs,
+            }
         except Exception:
             continue
     return None
 
 
-async def fetch_clan_info(bot, clan_id):
+def _parse_members(raw: bytes) -> dict:
+    for offset in (0, 64, 48, 32, 16):
+        try:
+            response = infoClan_pb2.GuildInfoResponse()
+            response.ParseFromString(raw[offset:])
+            result = {}
+            for entry in response.members:
+                uid = str(getattr(entry.basicInfo, "uid", 0) or 0)
+                if uid and uid != "0":
+                    result[uid] = int(getattr(entry, "weeklyActivity", 0) or getattr(entry, "contribution", 0) or getattr(entry, "totalActivity", 0) or 0)
+            if result:
+                return result
+        except Exception:
+            continue
+    return {}
+
+
+async def fetch_clan_info(bot: Any, clan_id: str) -> dict:
     cid = str(clan_id or "").strip()
     if not cid.isdigit() or not (1 <= len(cid) <= 15):
         return {"ok": False, "error": "invalid_clan_id"}
-    base = _region_url(bot.region, bot.login.get("server_url"))
-    req = infoClan_pb2.GuildReq()
-    req.guildId = int(cid)
-    req.garena = 1
-    payload = _encrypt(req.SerializeToString())
-    headers = _headers(bot.token, base, bot.ts)
+
+    login = getattr(bot, "login", {}) or {}
+    token = str(getattr(bot, "token", "") or login.get("token") or "")
+    if not token:
+        return {"ok": False, "error": "missing_game_token"}
+
+    region = str(getattr(bot, "region", "") or login.get("region") or "ME").upper()
+    base = _base_url(login, region)
+    parsed = urlparse(base)
+    if parsed.scheme not in ("https", "http") or not parsed.netloc:
+        return {"ok": False, "error": "invalid_game_server_url"}
+
+    request = infoClan_pb2.GuildReq()
+    request.guildId = int(cid)
+    request.garena = 1
+    payload = AES.new(_AES_KEY, AES.MODE_CBC, _AES_IV).encrypt(pad(request.SerializeToString(), AES.block_size))
+    now = int(time.time())
+    release = str(login.get("release_version") or "OB56")
+    headers = {
+        "User-Agent": "UnityPlayer/2018.4.12f1 (UnityWebRequest/1.0, libcurl/8.5.0-DEV)",
+        "Accept": "*/*", "Accept-Encoding": "deflate, gzip",
+        "Authorization": f"Bearer {token}",
+        "Content-Type": "application/x-www-form-urlencoded",
+        "X-GA": "v1 1", "X-GA-SV": str(int(getattr(bot, "ts", 0) or now)),
+        "ReleaseVersion": release, "X-Unity-Version": "2018.4.12f1",
+        "Host": parsed.netloc,
+    }
     try:
-        async with httpx.AsyncClient(verify=False, timeout=14.0) as client:
-            resp = await client.post(base + "/GetClanMainPageInfo", headers=headers, content=payload)
-        if resp.status_code != 200:
-            return {"ok": False, "error": f"game_http_{resp.status_code}"}
-        data = _parse_info(resp.content, cid, bot.region)
-        if not data:
-            return {"ok": False, "error": "clan_not_found_or_unreadable"}
-        return {"ok": True, **data}
-    except Exception as exc:
+        # TLS verification remains enabled; do not disable certificate checks.
+        async with httpx.AsyncClient(timeout=18.0, follow_redirects=False) as client:
+            response = await client.post(base + "/GetClanMainPageInfo", headers=headers, content=payload)
+            if response.status_code != 200:
+                return {"ok": False, "error": f"game_http_{response.status_code}"}
+            data = _parse_response(response.content, cid, region)
+            if not data:
+                return {"ok": False, "error": "clan_not_found_or_unreadable"}
+            # نفس الاستعلام الإضافي المستخدم في GLORY لجلب مساهمات الأعضاء إن توفرت.
+            try:
+                members_response = await client.post(base + "/GetClanMembers", headers=headers, content=payload)
+                if members_response.status_code == 200:
+                    member_points = _parse_members(members_response.content)
+                    if member_points:
+                        for member in data["members"]:
+                            if member["uid"] in member_points:
+                                member["weekly"] = member_points[member["uid"]]
+                        data["members"].sort(key=lambda m: (m["weekly"], m["total"]), reverse=True)
+                        data["member_glory"] = member_points
+            except httpx.HTTPError:
+                pass
+        return {"ok": True, **data, "updated_at": now}
+    except httpx.TimeoutException:
+        return {"ok": False, "error": "game_server_timeout"}
+    except httpx.HTTPError as exc:
         return {"ok": False, "error": f"network_error: {str(exc)[:100]}"}
-
-
-async def request_join_clan(bot, clan_id):
-    cid = str(clan_id or "").strip()
-    if not cid.isdigit() or not (1 <= len(cid) <= 15):
-        return False, "invalid_clan_id"
-    # RequestJoinClan protocol: guildId (field 1), Garena flag (field 2).
-    raw = b"\x08" + _varint(int(cid)) + b"\x10\x01"
-    payload = _encrypt(raw)
-    base = _region_url(bot.region, bot.login.get("server_url"))
-    headers = _headers(bot.token, base, bot.ts)
-    try:
-        async with httpx.AsyncClient(verify=False, timeout=15.0) as client:
-            resp = await client.post(base + "/RequestJoinClan", headers=headers, content=payload)
-        if resp.status_code == 200:
-            return True, "request_sent"
-        return False, (resp.text or f"game_http_{resp.status_code}")[:120]
     except Exception as exc:
-        return False, str(exc)[:120]
+        return {"ok": False, "error": f"lookup_error: {str(exc)[:100]}"}
+
+
+def format_clan_report(data: dict) -> str:
+    def stamp(value):
+        try:
+            value = int(value or 0)
+            return datetime.fromtimestamp(value).strftime("%Y-%m-%d %H:%M") if value > 0 else "غير متوفر"
+        except Exception:
+            return "غير متوفر"
+
+    lines = [
+        "[C][00FFFF]━━━━◆ [FFFFFF]معلومات الرابطة [00FFFF]◆━━━━",
+        f"[FFD700]الاسم: [FFFFFF]{data.get('clan_name') or 'غير متوفر'}",
+        f"[FFD700]ID: [FFFFFF]{data.get('clan_id', '-')}",
+        f"[FFD700]المستوى: [FFFFFF]{data.get('level', 0)}",
+        f"[FFD700]الأعضاء: [FFFFFF]{data.get('member_count', 0)}/{data.get('capacity', 0)}",
+        f"[FFD700]القائد: [FFFFFF]{data.get('captain_name', 'غير متوفر')} [00FFFF]| UID: {data.get('captain_uid', '0')}",
+        f"[FFD700]المنطقة: [FFFFFF]{data.get('region', '-')}",
+        f"[FFD700]الشعار/Badge: [FFFFFF]{data.get('badge', 0)}",
+        f"[FFD700]نقاط الشرف: [FFFFFF]{data.get('honor_points', 0)}",
+        f"[FFD700]طريقة القبول (كود اللعبة): [FFFFFF]{data.get('approval_method', 0)}",
+        f"[FFD700]Glory الكلي: [FFFFFF]{data.get('total_glory', 0)}",
+        f"[FFD700]Glory الأسبوعي: [FFFFFF]{data.get('weekly_glory', 0)}",
+        f"[FFD700]تاريخ الإنشاء: [FFFFFF]{stamp(data.get('created_at'))}",
+        f"[FFD700]آخر نشاط: [FFFFFF]{stamp(data.get('last_active'))}",
+        f"[FFD700]المكافأة القادمة (وقت Unix): [FFFFFF]{data.get('next_reward_at', 0)}",
+    ]
+    slogan = data.get("slogan") or data.get("description")
+    if slogan:
+        lines.append(f"[FFD700]الوصف: [FFFFFF]{slogan}")
+    lines.append("[00FFFF]━━━━◆ [FFFFFF]الأعضاء حسب المساهمة [00FFFF]◆━━━━")
+    members = data.get("members") or []
+    if not members:
+        lines.append("[FFFFFF]تفاصيل الأعضاء غير متاحة من استجابة الخادم.")
+    else:
+        for index, member in enumerate(members, 1):
+            lines.append(
+                f"[FFD700]{index}. [FFFFFF]{member.get('name') or 'لا يوجد'} "
+                f"[00FFFF]| UID: {member.get('uid')} [00FF7F]| Lv.{member.get('level', 0)} "
+                f"[FFD700]| أسبوعي: {member.get('weekly', 0)} | كلي: {member.get('total', 0)} "
+                f"[00FFFF]| رتبة: {member.get('role', 0)} | نقاط رانك: {member.get('rank_points', 0)} "
+                f"[FFFFFF]| إعجابات: {member.get('liked', 0)}"
+            )
+    logs = data.get("activity_logs") or []
+    if logs:
+        lines.append("[00FFFF]━━━━◆ [FFFFFF]آخر سجلات النشاط [00FFFF]◆━━━━")
+        for item in logs[-5:]:
+            lines.append(f"[FFFFFF]UID {item['uid']} [00FF7F]| +{item['points']} [FFD700]| {stamp(item['timestamp'])}")
+    lines.append("[00FFFF]━━━━━━━━━━━━━━━━━━━━━━━━")
+    return "\n".join(lines)
