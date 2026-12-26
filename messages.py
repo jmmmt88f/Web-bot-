@@ -29,6 +29,7 @@ CATALOG = [
      "[FFD700]@dance [FFFFFF]اسم/رقم  [00FF7F]• [FFFFFF]تشغيل رقصة\n"
      "[FFD700]@em [00FF7F]• [FFFFFF]الكل  [00FFFF]| [FFD700]@evo_list [00FF7F]• [FFFFFF]القائمة\n"
      "[FFD700]@3 / @5 / @6  [00FF7F]• [FFFFFF]إنشاء فريق ودعوتك\n"
+     "[FFD700]@kl [FFFFFF]ID الرابطة  [00FF7F]• [FFFFFF]معلومات الكلان\n"
      "[FF0000]@leave  [00FF7F]• [FFFFFF]مغادرة البوت\n"
      "[C][00FFFF]━━━ [FFFFFF]BY @jmt8f [00FFFF]━━━", ()),
     ("play_usage", "طريقة @play لو كتبه بدون اسم",

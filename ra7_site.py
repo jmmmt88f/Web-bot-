@@ -502,6 +502,18 @@ async def h_join(request):
     return await _ctl(request, fn)
 
 
+async def h_clan_join(request):
+    async def fn(j, bot, body):
+        clan_id = re.sub(r"\D", "", str(body.get("clan_id", "")))
+        if not (1 <= len(clan_id) <= 15):
+            return {"ok": False, "error": "bad_clan_id"}
+        from clan_features import request_join_clan
+        ok, detail = await request_join_clan(bot, clan_id)
+        return {"ok": bool(ok), "error": None if ok else "clan_join_failed",
+                "message": "تم إرسال طلب الانضمام إلى اللعبة." if ok else str(detail)}
+    return await _ctl(request, fn)
+
+
 async def h_play(request):
     async def fn(j, bot, body):
         q = str(body.get("query", "")).strip()[:200]
@@ -600,6 +612,7 @@ def build_app():
     app.router.add_get("/api/bot/status", h_status)
     app.router.add_get("/api/bot/list", h_bots)
     app.router.add_post("/api/bot/join", h_join)
+    app.router.add_post("/api/bot/clan-join", h_clan_join)
     app.router.add_post("/api/bot/play", h_play)
     app.router.add_post("/api/bot/action", h_action)
     try:                                   # keep the original status page of the project

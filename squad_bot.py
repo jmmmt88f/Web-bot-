@@ -229,15 +229,40 @@ def _clean_chat_text(msg):
 
 
 def _chunk_chat(msg, limit=None):
-    limit = limit or CHAT_CHUNK_BYTES
+    """Split at line/word boundaries, and hard-split oversized lines on UTF-8 character boundaries."""
+    limit = max(40, int(limit or CHAT_CHUNK_BYTES))
     chunks, cur = [], ""
-    for line in str(msg).split("\n"):
-        cand = (cur + "\n" + line) if cur else line
-        if cur and len(cand.encode("utf-8")) > limit:
+
+    def push_piece(piece):
+        nonlocal cur
+        candidate = (cur + "\n" + piece) if cur else piece
+        if cur and len(candidate.encode("utf-8")) > limit:
             chunks.append(cur)
-            cur = line
+            cur = piece
         else:
-            cur = cand
+            cur = candidate
+
+    for line in str(msg).split("\n"):
+        remaining = line
+        while len(remaining.encode("utf-8")) > limit:
+            cut = 0
+            used = 0
+            for i, ch in enumerate(remaining):
+                size = len(ch.encode("utf-8"))
+                if used + size > limit:
+                    break
+                used += size
+                cut = i + 1
+            if cut <= 0:
+                break
+            # Prefer a nearby space, without making a tiny fragment.
+            space = remaining.rfind(" ", max(0, cut - 24), cut)
+            if space > 12:
+                cut = space
+            push_piece(remaining[:cut])
+            remaining = remaining[cut:].lstrip()
+        if remaining:
+            push_piece(remaining)
     if cur:
         chunks.append(cur)
     return [c for c in chunks if c.strip()]
@@ -717,6 +742,30 @@ class SquadBot:
         try:
             if cmd == "@help":
                 await self.say(M.t("help"))
+            elif cmd == "@kl":
+                if not args:
+                    await self.say("[FF4444]اكتب الأمر هكذا: [FFD700]@kl 3585736637")
+                    return
+                from clan_features import fetch_clan_info
+                result = await fetch_clan_info(self, args[0])
+                if not result.get("ok"):
+                    await self.say("[FF4444]تعذر جلب معلومات الرابطة: [FFFFFF]" + str(result.get("error", "unknown")))
+                    return
+                slogan = result.get("slogan") or "لا توجد"
+                text = (
+                    "[00FFFF]━━━━◆ [FFFFFF]معلومات الرابطة [00FFFF]◆━━━━\n"
+                    f"[FFD700]الاسم: [FFFFFF]{result['clan_name']}\n"
+                    f"[FFD700]ID: [FFFFFF]{result['clan_id']}\n"
+                    f"[FFD700]المستوى: [FFFFFF]{result['level']}\n"
+                    f"[FFD700]الأعضاء: [FFFFFF]{result['member_count']}/{result['capacity']}\n"
+                    f"[FFD700]القائد UID: [FFFFFF]{result['captain_uid']}\n"
+                    f"[FFD700]المنطقة: [FFFFFF]{result['region']}\n"
+                    f"[FFD700]النقاط الأسبوعية: [FFFFFF]{result['weekly_glory']}\n"
+                    f"[FFD700]النشاط الكلي: [FFFFFF]{result['total_glory']}\n"
+                    f"[FFD700]الوصف: [FFFFFF]{slogan}\n"
+                    "[00FFFF]━━━━━━━━━━━━━━━━━━━━"
+                )
+                await self.say(text)
             elif cmd == "@play":
                 if not args:
                     await self.say(M.t("play_usage"))
