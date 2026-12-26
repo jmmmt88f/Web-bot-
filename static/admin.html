@@ -32,7 +32,7 @@ async function createUser(){
  err.textContent=''; ok.textContent='';
  if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||password.length<10||!Number.isInteger(points)||points<0||points>1000000){err.textContent='تحقق من البريد الإلكتروني وكلمة المرور (10 أحرف على الأقل) والنقاط.';return;}
  try{
-  const d=await post('/api/admin/users/create',{email,password,points});
+  let d; try { d=await post('/api/admin/users/create',{email,password,points}); } catch(first) { if(!String(first.message||'').includes('HTTP 404')) throw first; d=await post('/api/admin/create-user',{email,password,points}); }
   ok.textContent=`تم إنشاء الحساب #${d.user.id} بنجاح: ${d.user.email} · ${d.user.points} نقطة. أرسل بيانات الدخول للمستخدم بأمان.`;
   document.getElementById('newUserEmail').value='';
   document.getElementById('newUserPassword').value='';
@@ -40,3 +40,4 @@ async function createUser(){
  }catch(e){err.textContent=(e&&e.message?e.message:'حدث خطأ غير معروف').replace(/_/g,' ');}
 }
 </script></body></html>
+
