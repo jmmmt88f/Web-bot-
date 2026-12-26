@@ -101,7 +101,7 @@ def device_hash(raw): return _hash('device:'+raw)
 def ip_hash(ip): return _hash('ip:'+str(ip or 'unknown'))
 def fingerprint_hash(value): return _hash('fingerprint:'+str(value or ''))
 def cookie_kwargs(max_age):
-    return dict(max_age=max_age,httponly=True,secure=COOKIE_SECURE,samesite='Strict',path='/')
+    return dict(max_age=max_age,httponly=True,secure=COOKIE_SECURE,samesite='Lax',path='/')
 def set_device_cookie(resp, raw): resp.set_cookie('ra7_device',raw+'.'+_device_signature(raw),**cookie_kwargs(31536000))
 def set_session_cookie(resp, token): resp.set_cookie('ra7_session',token,**cookie_kwargs(SESSION_HOURS*3600))
 def clear_session_cookie(resp): resp.del_cookie('ra7_session',path='/')

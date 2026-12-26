@@ -9,7 +9,7 @@ import os
 import httpx
 from Crypto.Cipher import AES
 from Crypto.Util.Padding import pad
-from xC4 import Key, Iv
+from login_engine import AES_KEY, AES_IV
 
 
 def _varint(n: int) -> bytes:
@@ -27,7 +27,7 @@ def _varint(n: int) -> bytes:
 
 def build_body(author_uid, target_uid) -> bytes:
     raw = b"\x08" + _varint(author_uid) + b"\x10" + _varint(target_uid) + b"\x18\x01"
-    return AES.new(Key, AES.MODE_CBC, Iv).encrypt(pad(raw, AES.block_size))
+    return AES.new(AES_KEY, AES.MODE_CBC, AES_IV).encrypt(pad(raw, AES.block_size))
 
 
 async def send_friend_request(login: dict, target_uid, timeout: float = 15.0):
@@ -46,7 +46,7 @@ async def send_friend_request(login: dict, target_uid, timeout: float = 15.0):
         "X-GA": "v1 1",
         "X-GA-SV": str(int(__import__("time").time())),
         "Authorization": f"Bearer {login['token']}",
-        "User-Agent": "Dalvik/2.1.0 (Linux; U; Android 7.1.2; ASUS_Z01QD Build/QKQ1.190825.002)",
+        "User-Agent": "Dalvik/2.1.0 (Linux; Android 9)",
         "Connection": "Keep-Alive",
         "Accept-Encoding": "gzip",
     }
@@ -54,13 +54,22 @@ async def send_friend_request(login: dict, target_uid, timeout: float = 15.0):
     try:
         async with httpx.AsyncClient(verify=False, timeout=timeout, follow_redirects=False) as c:
             r = await c.post(base + "/RequestAddingFriend", headers=headers, content=body)
-    except Exception:
-        return False, "error"
+    except httpx.TimeoutException:
+        return False, "timeout"
+    except Exception as exc:
+        # Do not log or return credentials, request headers, or token values.
+        return False, "network_error"
     if r.status_code == 200:
         return True, "sent"
-    if "NOT_SAME_REGION" in r.text:
+    body_text = (r.text or "").upper()[:500]
+    if "NOT_SAME_REGION" in body_text:
         return False, "region"
     if r.status_code in (401, 403):
         return False, "auth"
-    # Keep the dashboard code concise; never expose tokens or full server responses.
+    # Keep UI code concise; log only a short response hint, never headers/tokens.
+    import logging
+    logging.getLogger(__name__).warning(
+        "RequestAddingFriend returned HTTP %s; response_hint=%r",
+        r.status_code, (r.text or "")[:160]
+    )
     return False, f"http_{r.status_code}"
